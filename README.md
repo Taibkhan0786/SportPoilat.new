@@ -6,6 +6,27 @@ ShortsPilot AI generates trending content ideas, writes viral scripts, produces 
 
 > 📖 **Full setup guide + user manual:** [GUIDE.md](./GUIDE.md) — how everything works, YouTube OAuth 2.0 setup, section-by-section usage, API reference, troubleshooting.
 
+## ☁️ Deploy to Render (one-click — phone testing ke liye)
+
+Ye repo ek **Render Blueprint** (`render.yaml`) ke saath aata hai — Docker web service jisme **ffmpeg included** hai, isliye voiceover + video render dono chalte hain (Vercel serverless pe ffmpeg nahi hota, isliye wahan render fail hota hai).
+
+**Steps:**
+
+1. Repo ko ek **public** GitHub repo me push karo.
+2. Ye URL apne repo path ke saath kholo (ya button click karo):
+   [![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/YOUR-USERNAME/YOUR-REPO)
+3. Render `render.yaml` padhke service bana dega. Tumse **sirf 2 values** mange jaoge:
+   - **`DATABASE_URL`** — Neon/Supabase Postgres URL (`postgresql://...?sslmode=require`). (SQLite **nahi** chalega — schema `postgresql` hai.)
+   - **`SP_ENCRYPTION_KEY`** — `openssl rand -hex 32` ka output (hamesha same rakho — ye /admin me save kiye gaye API keys encrypt karta hai).
+   - `SP_SESSION_SECRET` Render **auto-generate** karega. `PUBLIC_BASE_URL` tumhare Render URL se boot pe **auto-derive** hoga.
+4. **Deploy.** Pehli build ~10 min. Entrypoint automatic `prisma db push` + seed chalata hai (kuch manually nahi karna).
+5. `https://<your-service>.onrender.com` kholo, `/admin` pe login karo:
+   **email** `admin@shortspilot.ai` / **password** `admin12345` → **API & Integrations** me AI keys daalo (z-ai/Gemini, fal.ai, ElevenLabs…).
+6. Wahi URL phone pe kholo — fully responsive, render bhi chalega.
+
+> Free plan 15 min inactivity ke baad sleep hota hai (pehli wake request ~30s). Hamesha-on testing ke liye creation pe **Starter** ($7/mo) chuno.
+> Poora detail + Vercel (partial) alternative: [DEPLOY.md](./DEPLOY.md).
+
 ## 🆕 What's new in this update (v1.4.1)
 
 | Area | Change |

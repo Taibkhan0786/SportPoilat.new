@@ -1,0 +1,11 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "nextjs",
+  "buildCommand": "prisma generate && next build",
+  "installCommand": "npm ci --ignore-scripts",
+  "functions": {
+    "src/app/api/**": {
+      "maxDuration": 300
+    }
+  }
+}

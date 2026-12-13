@@ -1,15 +1,28 @@
-# Render Blueprint: Dashboard → New → Blueprint → pick your GitHub repo.
-# A persistent disk is REQUIRED (database + generated videos live on it) → needs a paid instance type.
+# Render Blueprint — ShortsPilot AI (Docker web service with ffmpeg).
+#
+# One-click deploy: after pushing this repo to GitHub, open —
+#   https://render.com/deploy?repo=https://github.com/<YOU>/<REPO>
+# (or click the "Deploy to Render" button in README.md).
+#
+# Render reads this file and creates the service. At creation you're prompted
+# for the values marked `sync: false`; `generateValue: true` is auto-created.
+#
+#   DATABASE_URL      -> sync: false   (paste Neon/Supabase Postgres URL)
+#   SP_SESSION_SECRET -> generateValue (auto random secret)
+#   SP_ENCRYPTION_KEY -> sync: false   (paste output of: openssl rand -hex 32 — keep forever)
+#   PUBLIC_BASE_URL   -> auto-derived from RENDER_EXTERNAL_URL in the entrypoint (no need to set)
 services:
   - type: web
     name: shortspilot-ai
     runtime: docker
-    plan: starter
+    dockerfilePath: ./Dockerfile
+    plan: free          # Docker web services can use free (0.1 CPU / 512 MB). Upgrade to starter ($7/mo) to avoid the 15-min inactivity sleep.
     healthCheckPath: /api/v1/health
-    disk:
-      name: shortspilot-data
-      mountPath: /data
-      sizeGB: 10
+    autoDeploy: true
     envVars:
-      - key: SP_ENCRYPTION_KEY
+      - key: DATABASE_URL
+        sync: false
+      - key: SP_SESSION_SECRET
         generateValue: true
+      - key: SP_ENCRYPTION_KEY
+        sync: false

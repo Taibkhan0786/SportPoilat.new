@@ -1,12 +1,19 @@
 # Any VPS (Oracle Free Tier, Hetzner, DigitalOcean…):  docker compose up -d --build
+# Put the four variables below in a .env file next to this file (docker compose
+# auto-loads it). DATABASE_URL must be a real PostgreSQL URL (Neon / Supabase /
+# Render Postgres) — the schema is `postgresql`, SQLite will NOT work.
 services:
   app:
     build: .
     ports:
       - "3000:3000"
     environment:
+      DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL (Postgres) in a .env file next to this file}
+      SP_SESSION_SECRET: ${SP_SESSION_SECRET:?set SP_SESSION_SECRET in .env  (openssl rand -hex 32)}
       # generate with:  openssl rand -hex 32   (keep it forever — it encrypts the keys saved in /admin)
-      SP_ENCRYPTION_KEY: ${SP_ENCRYPTION_KEY:?set SP_ENCRYPTION_KEY in a .env file next to this file}
+      SP_ENCRYPTION_KEY: ${SP_ENCRYPTION_KEY:?set SP_ENCRYPTION_KEY in .env  (openssl rand -hex 32)}
+      # your deployment URL, no trailing slash (used for OAuth callbacks)
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://localhost:3000}
     volumes:
       - shortspilot-data:/data
     restart: unless-stopped
