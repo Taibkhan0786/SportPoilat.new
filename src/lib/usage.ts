@@ -16,6 +16,21 @@ export const CREDIT_COSTS = {
 export type UsageOperation = keyof typeof CREDIT_COSTS;
 export type CreditCosts = Record<UsageOperation, number>;
 
+/**
+ * Duration-based video render credit calculation.
+ * Formula: (video duration in seconds / 10) × 15 credits.
+ *   10s = 15 credits, 30s = 45 credits, 60s = 90 credits, 5min = 450 credits.
+ * This is the user-facing cost for rendering a video (replaces the flat `render: 3`).
+ */
+export const RENDER_CREDITS_PER_10S = 15;
+
+export function renderCreditsForDuration(durationSeconds: number): number {
+  return Math.max(15, Math.ceil((durationSeconds / 10) * RENDER_CREDITS_PER_10S));
+}
+
+/** Free-trial welcome credits granted on signup. */
+export const FREE_TRIAL_CREDITS = 200;
+
 const COSTS_SETTING_KEY = "credit_costs";
 
 /**
@@ -88,7 +103,19 @@ export async function chargeCredits(
   units = 1
 ) {
   const costs = await getCreditCosts();
-  const amount = costs[operation] * units;
+  const unitCost = costs[operation];
+  if (typeof unitCost !== "number" || !isFinite(unitCost)) {
+    // An unknown operation key would make `amount` NaN, which Prisma rejects with
+    // a confusing "Argument user is missing" error. Fail fast with a clear cause.
+    throw new Error(
+      `Unknown credit operation "${String(operation)}" — add it to CREDIT_COSTS in src/lib/usage.ts.`
+    );
+  }
+  const safeUnits = Number.isFinite(units) ? Math.max(0, Math.floor(units)) : 1;
+  const amount = unitCost * safeUnits;
+  if (!isFinite(amount)) {
+    throw new Error(`Credit charge amount is not a finite number for operation "${String(operation)}".`);
+  }
 
   // Admins: unlimited — no ledger charge, no balance check, no monthly cap.
   if (await isAdminUser(userId)) {
@@ -177,6 +204,77 @@ export async function getEntitlements(userId: string) {
   });
   const plan = sub?.plan ?? (await db.plan.findUnique({ where: { id: "free_trial" } }));
   return { subscription: sub, plan };
+}
+
+// ============================================================
+// Watermark policy (PRD §6.9)
+// ============================================================
+
+/**
+ * AppSetting key prefix for the admin per-user watermark override.
+ * Stored as `watermark_override:<userId>` with value "on" | "off".
+ * A null/missing setting means "no override — fall back to plan/role rules".
+ */
+export const WATERMARK_OVERRIDE_PREFIX = "watermark_override:";
+
+export type WatermarkOverride = "on" | "off" | null;
+
+/** Read the admin per-user watermark override ("on" | "off" | null). */
+export async function getWatermarkOverride(userId: string): Promise<WatermarkOverride> {
+  const setting = await db.appSetting.findUnique({
+    where: { key: `${WATERMARK_OVERRIDE_PREFIX}${userId}` },
+  });
+  if (setting?.value === "on" || setting?.value === "off") return setting.value;
+  return null;
+}
+
+/** Persist (or clear) the admin per-user watermark override. */
+export async function setWatermarkOverride(userId: string, value: WatermarkOverride): Promise<void> {
+  const key = `${WATERMARK_OVERRIDE_PREFIX}${userId}`;
+  if (value === null) {
+    // best-effort delete — ignore "not found"
+    await db.appSetting.deleteMany({ where: { key } }).catch(() => {});
+    return;
+  }
+  await db.appSetting.upsert({
+    where: { key },
+    update: { value },
+    create: { key, value },
+  });
+}
+
+/**
+ * Decide whether a video for the given user should carry the ShortsPilot AI
+ * watermark. Decision priority (highest wins):
+ *   1. Admin per-user override ("on" | "off") — wins over everything
+ *   2. ADMIN role → never watermarked (personal use, unlimited)
+ *   3. Free trial (no subscription OR subscription.status === "TRIAL") →
+ *      ALWAYS watermarked
+ *   4. Active paid subscription → defer to plan.watermark flag
+ *      (plan.watermark=false → no watermark; true → watermark)
+ *   5. CANCELLED / PAST_DUE → fall back to plan.watermark (grace period)
+ *   6. Default fallback → watermark
+ */
+export async function shouldWatermark(userId: string): Promise<boolean> {
+  // 1. admin override wins over everything (including the admin's own role rule)
+  const override = await getWatermarkOverride(userId);
+  if (override === "on") return true;
+  if (override === "off") return false;
+
+  // 2. admins never get a watermark (personal use, unlimited platform usage)
+  if (await isAdminUser(userId)) return false;
+
+  // 3. look up subscription + plan
+  const sub = await db.subscription.findUnique({
+    where: { userId },
+    include: { plan: true },
+  });
+
+  // free trial: no subscription or TRIAL status → always watermarked
+  if (!sub || sub.status === "TRIAL") return true;
+
+  // ACTIVE / CANCELLED / PAST_DUE → defer to the plan's watermark flag
+  return Boolean(sub.plan?.watermark);
 }
 
 export async function assertCanCreateVideo(userId: string) {

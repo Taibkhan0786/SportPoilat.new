@@ -1,6 +1,14 @@
 /**
- * Seed: plans (PRD §6.18) + admin user.
- * Run: bun prisma/seed.ts
+ * Seed: plans (PRD §6.18) + admin user + default AI settings.
+ * Safe to re-run (all upserts / existence checks). Run: bun x tsx prisma/seed.ts
+ *
+ * This seed is IDEMPOTENT and SELF-HEALING:
+ *  - creates the 4 default plans if the Plan table is empty
+ *  - creates the admin user if missing (or resets the admin password if it got
+ *    out of sync — common after a partial DB reset)
+ *  - fixes any existing user that is missing a subscription / profile /
+ *    automation rule / welcome credits (half-created accounts left behind by a
+ *    registration that crashed mid-way when the Plan table was empty)
  */
 import { PrismaClient } from "@prisma/client";
 import { hashPassword } from "../src/lib/password";
@@ -80,6 +88,7 @@ const PLANS = [
 ];
 
 async function main() {
+  // ---- 1. Plans (upsert so re-running is safe) ----
   for (const p of PLANS) {
     await db.plan.upsert({
       where: { id: p.id },
@@ -87,14 +96,14 @@ async function main() {
       create: p,
     });
   }
-  console.log("✓ Plans seeded");
+  console.log("✓ Plans seeded (" + PLANS.length + ")");
 
-  // Fresh-install defaults: premium voice engine + Flow-style cinematic motion.
-  // (Existing values set by an Admin are never overwritten.)
+  // ---- 2. Default AI settings (never overwrite an Admin's existing value) ----
   const defaultSettings: { key: string; value: string }[] = [
-    { key: "voice_provider", value: "elevenlabs" }, // ElevenLabs speaks every voice first (falls back to Gemini/Edge free TTS without a key)
-    { key: "veo_enabled", value: "true" }, // real AI character/scene motion (falls back to cinematic zoom automatically when unavailable)
-    { key: "veo_engine", value: "veo3" }, // Flow-AI cinematic quality (Omni Flash = fast mode)
+    { key: "voice_provider", value: "elevenlabs" },
+    { key: "veo_enabled", value: "true" },
+    { key: "veo_engine", value: "veo3" },
+    { key: "motion_engine", value: "auto" },
   ];
   for (const s of defaultSettings) {
     const existing = await db.appSetting.findUnique({ where: { key: s.key } });
@@ -102,12 +111,13 @@ async function main() {
       await db.appSetting.create({ data: s });
     }
   }
-  console.log("✓ Default settings seeded (voice_provider=elevenlabs, veo_enabled=true)");
+  console.log("✓ Default settings ensured (voice=elevenlabs, veo=true, motion=auto)");
 
+  // ---- 3. Admin user (create if missing, otherwise reset password + role) ----
   const adminEmail = "admin@shortspilot.ai";
-  const existing = await db.user.findUnique({ where: { email: adminEmail } });
-  if (!existing) {
-    const admin = await db.user.create({
+  let admin = await db.user.findUnique({ where: { email: adminEmail } });
+  if (!admin) {
+    admin = await db.user.create({
       data: {
         email: adminEmail,
         name: "SaaS Admin",
@@ -115,36 +125,69 @@ async function main() {
         passwordHash: hashPassword("admin12345"),
       },
     });
-    await db.userProfile.create({
-      data: { userId: admin.id, onboarded: true, displayName: "SaaS Admin", monthlyLimit: 1000000 },
-    });
-    const trial = await db.plan.findUnique({ where: { id: "agency" } });
-    await db.subscription.create({
-      data: {
-        userId: admin.id,
-        planId: "agency",
-        status: "ACTIVE",
-        periodEnd: new Date(Date.now() + 365 * 24 * 3600 * 1000),
-      },
-    });
-    await db.creditLedger.create({
-      data: {
-        userId: admin.id,
-        type: "GRANT",
-        amount: 1000,
-        balance: 1000,
-        description: "Admin welcome credits",
-      },
-    });
     console.log("✓ Admin user created:", adminEmail, "/ admin12345");
   } else {
-    console.log("• Admin already exists");
+    // ensure password + role are correct (self-heal after a partial reset)
+    admin = await db.user.update({
+      where: { id: admin.id },
+      data: { passwordHash: hashPassword("admin12345"), role: "ADMIN", status: "ACTIVE" },
+    });
+    console.log("✓ Admin user verified (password reset to admin12345)");
   }
+
+  // admin profile
+  if (!(await db.userProfile.findUnique({ where: { userId: admin.id } }))) {
+    await db.userProfile.create({
+      data: { userId: admin.id, onboarded: true, displayName: "SaaS Admin", monthlyLimit: 1_000_000 },
+    });
+  }
+  // admin subscription (agency plan, active 1 year)
+  if (!(await db.subscription.findUnique({ where: { userId: admin.id } }))) {
+    await db.subscription.create({
+      data: { userId: admin.id, planId: "agency", status: "ACTIVE", periodEnd: new Date(Date.now() + 365 * 24 * 3600 * 1000) },
+    });
+  }
+  // admin welcome credits
+  if (!(await db.creditLedger.findFirst({ where: { userId: admin.id, type: "GRANT" } }))) {
+    await db.creditLedger.create({
+      data: { userId: admin.id, type: "GRANT", amount: 1000, balance: 1000, description: "Admin welcome credits" },
+    });
+  }
+  // admin automation rule
+  if (!(await db.automationRule.findUnique({ where: { userId: admin.id } }))) {
+    await db.automationRule.create({ data: { userId: admin.id } });
+  }
+
+  // ---- 4. Fix any existing users left half-created by a crashed registration ----
+  // (user row exists but subscription/profile/credits/automation are missing)
+  const users = await db.user.findMany();
+  let fixed = 0;
+  for (const u of users) {
+    if (u.email === adminEmail) continue;
+    if (!(await db.userProfile.findUnique({ where: { userId: u.id } }))) {
+      await db.userProfile.create({ data: { userId: u.id } });
+    }
+    if (!(await db.subscription.findUnique({ where: { userId: u.id } }))) {
+      await db.subscription.create({
+        data: { userId: u.id, planId: "free_trial", status: "TRIAL", periodEnd: new Date(Date.now() + 14 * 24 * 3600 * 1000) },
+      });
+    }
+    if (!(await db.automationRule.findUnique({ where: { userId: u.id } }))) {
+      await db.automationRule.create({ data: { userId: u.id } });
+    }
+    if (!(await db.creditLedger.findFirst({ where: { userId: u.id, type: "GRANT" } }))) {
+      await db.creditLedger.create({
+        data: { userId: u.id, type: "GRANT", amount: 200, balance: 200, description: "Welcome credits (free trial — 200 credits)" },
+      });
+    }
+    fixed++;
+  }
+  if (fixed > 0) console.log("✓ Verified " + fixed + " existing user(s) have complete accounts");
 }
 
 main()
+  .then(() => db.$disconnect())
   .catch((e) => {
     console.error(e);
     process.exit(1);
-  })
-  .finally(() => db.$disconnect());
+  });

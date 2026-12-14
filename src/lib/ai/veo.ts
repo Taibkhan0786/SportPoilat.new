@@ -61,9 +61,11 @@ export type VeoClipOptions = {
 export type VeoClipResult = { video: Buffer; model: string; key: string };
 
 /**
- * Flow-AI style motion directive — appended to every Veo motion prompt so the
- * result moves like a real cinematic shot instead of a static zoom:
- * realistic human movement, parallax, filmic camera work.
+ * Flow-AI style motion directive — appended to every AI video motion prompt so
+ * the result moves like a real cinematic video instead of a static zoom.
+ * Designed for image-to-video models (CogVideoX / Kling / Veo / SVD): it tells
+ * the model to animate the subject, environment AND camera — not just hold the
+ * still image.
  */
 export function cinematicMotionDirective(engine: VeoEngine = "veo3"): string {
   return [
@@ -71,6 +73,7 @@ export function cinematicMotionDirective(engine: VeoEngine = "veo3"): string {
     "CHARACTER LOCK: keep the main character's face, hairstyle, outfit and body EXACTLY identical to the input image for the whole shot — the same person, no identity drift.",
     "Real human subjects move naturally: subtle breathing, micro facial expressions, natural hand gestures, eyes blink; hair and clothing react to ambient wind.",
     "Subject and background move with gentle parallax depth; the environment stays alive (soft light shifts, floating particles, ambient motion).",
+    "IMPORTANT: the subject and environment must show REAL MOTION — walking, turning, gesturing, wind in hair, water flowing, leaves rustling. Do NOT just hold the image static with a zoom.",
     engine === "omni"
       ? "Camera: one smooth, subtle move (slow push-in or gentle drift). Keep it stable and fast to render."
       : "Camera: slow cinematic push-in with soft drift, shallow depth of field, filmic motion blur, 35mm anamorphic look.",
@@ -79,13 +82,17 @@ export function cinematicMotionDirective(engine: VeoEngine = "veo3"): string {
   ].join(" ");
 }
 
-/** Build the full motion prompt for a scene (used by the render job). */
+/** Build the full motion prompt for a scene (used by the render job).
+ *  Combines the scene's narration + caption + explicit motion direction so the
+ *  AI video model generates motion that MATCHES what the script describes —
+ *  e.g. if narration says "walking", the model actually animates walking.
+ */
 export function buildMotionPrompt(opts: { caption?: string | null; narration?: string | null; extra?: string | null; engine?: VeoEngine }): string {
   const { caption, narration, extra, engine } = opts;
   return [
-    caption ? `Scene about: ${caption}` : "",
-    narration ? `Narration context: ${narration.slice(0, 300)}` : "",
-    extra ? extra.slice(0, 400) : "",
+    caption ? `Scene subject: ${caption}` : "",
+    narration ? `Scene narration (animate what is described): ${narration.slice(0, 300)}` : "",
+    extra ? `Director motion note: ${extra.slice(0, 400)}` : "",
     cinematicMotionDirective(engine),
   ].filter(Boolean).join(". ");
 }

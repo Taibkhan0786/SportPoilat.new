@@ -2,6 +2,7 @@ import { ttsBuffer } from "@/lib/ai/tts";
 import { saveBuffer, uploadPath } from "@/lib/storage";
 import { audioDuration, run } from "@/lib/pipeline/render";
 import { checkFfmpegReady, ffmpegStatusError } from "@/lib/pipeline/ffmpegCheck";
+import { ffmpegBin } from "@/lib/pipeline/ffmpeg-bin";
 import fs from "fs/promises";
 import path from "path";
 
@@ -69,7 +70,7 @@ export async function generateVoiceoverForScenes(opts: {
     "utf8"
   );
   const fullFile = uploadPath("audio", `${workId}_full.wav`);
-  await run("ffmpeg", ["-y", "-f", "concat", "-safe", "0", "-i", listFile, "-c", "copy", fullFile], 120000, { label: "joining voice tracks" });
+  await run(ffmpegBin(), ["-y", "-f", "concat", "-safe", "0", "-i", listFile, "-c", "copy", fullFile], 120000, { label: "joining voice tracks" });
   const duration = await audioDuration(fullFile);
   await fs.rm(listFile, { force: true }).catch(() => {});
 

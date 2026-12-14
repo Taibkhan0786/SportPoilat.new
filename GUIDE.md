@@ -61,7 +61,7 @@ Everything is metered with **credits**, gated by **plan limits**, and observable
 | **Script generation** | Structured scene JSON: hook, 4–8 scenes (narration + visualPrompt + motion + caption), CTA, duration estimate. **Character consistency**: one recurring main character (same age/hairstyle/outfit wording) is described identically in every scene so images and AI motion clips show the same person. Regenerate makes a new version | 2 |
 | **Voiceover** | Full narration track + per-scene audio chunks via TTS. Failed calls retry with exponential backoff. The admin picks which engine speaks first (Voice provider setting) | 4 |
 | **Visuals** | One AI image per scene in your chosen style. Runs as an **async VisualJob** (never blocks HTTP — avoids gateway 502s); client polls `/visuals/status` for live progress. Rate-limited calls retry with backoff | 1.5/scene |
-| **Render** | Background worker: builds each scene segment (image + audio), concatenates with FFmpeg, adds captions → 9:16 MP4. When Veo is enabled each scene still is first animated into a real AI clip (Flow-style character/scene motion) and the clip is used instead of the static zoom-pan. Credits refunded automatically on failure | 3 |
+| **Render** | Background worker: animates every scene still into a real AI motion clip (CogVideoX / fal.ai Kling / Veo — admin choice), builds each segment (clip + audio), concatenates with FFmpeg, adds captions → 9:16 MP4. Per-scene fallback to cinematic zoom-pan keeps renders unbreakable. Credits refunded automatically on failure | 3 |
 | **Quality check** | Worker validates duration/size, then sets `PENDING_APPROVAL` | — |
 | **Publish** | Resumable-upload adapter (sandbox now; OAuth channels store encrypted refresh tokens for real uploads). Metadata auto-generated | 1 |
 | **Sync (YouTube)** | Live fetch of channel stats + last 25 uploads; every sync appends a growth datapoint | free |
@@ -84,16 +84,22 @@ The Voice Library ships three voice families:
 - The ElevenLabs key can be pasted in the admin panel (encrypted) **or** bootstrapped via `ELEVENLABS_API_KEY` in `.env` — the admin panel shows which source is active.
 - Hindi/Devanagari narration is auto-detected and supported on ElevenLabs and Google voices.
 
-### Flow-style AI motion (Veo — real character & scene video)
+### Flow-style AI motion (real character & scene video)
 
-When enabled (**Admin → API & Integrations → Video engine**, on by default), every scene still is animated by **Google Veo** into a short realistic AI clip before rendering:
+Renders are NOT limited to the static zoom-pan: every scene still is animated into a **short real AI video clip** before assembly (the character moves, the camera breathes — Flow-AI style). The engine is picked in **Admin → API & Integrations → AI video motion**:
 
-- **Veo 3 — Flow AI cinematic**: natural human motion, filmic camera work, parallax depth (best realism, slower).
-- **Omni Flash — fast mode**: quickest pipeline for bulk renders.
+| Engine | Cost | Notes |
+|---|---|---|
+| **Auto** (default) | free first | z-ai CogVideoX → fal.ai (if FAL key) → Google Veo (if Gemini pool) → zoom fallback |
+| **z-ai CogVideoX** | free | Built-in video model, ~60s/scene, rate-limited to ~1 clip/min (renders take longer but every scene gets motion) |
+| **fal.ai** | paid (~$0.25/clip) | One key unlocks Kling 2.1 Standard/Pro, Hailuo 02, Veo 3 — pick the model in the admin card (get a key: fal.ai/dashboard/keys) |
+| **Google Veo** | paid | Veo 3 / Omni Flash via your Gemini account pool (billing-enabled keys only) |
+| **Zoom-pan only** | free | Fastest renders, classic Ken-Burns movement |
+
 - **Character lock**: the motion prompt keeps the character identical to the scene image (no face drift), and scripts already describe one consistent character per video.
-- All Gemini accounts in the pool rotate automatically; an account without Veo quota is skipped.
-- Any scene that cannot be animated falls back to the built-in cinematic zoom-pan with a warning — renders never fail because of Veo.
-- Requires a **billing-enabled** Gemini key (Veo is a paid Google API). Test it with the **Test Veo** button in the admin panel.
+- Any scene whose clip fails falls back to the cinematic zoom-pan with a warning — renders never break because of motion.
+- Use **Test AI motion** (admin card) to generate a real 5s test clip through the active chain.
+- The FAL key can also be bootstrapped via `FAL_API_KEY` in `.env`.
 
 ---
 

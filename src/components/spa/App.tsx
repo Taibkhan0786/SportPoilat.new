@@ -31,9 +31,11 @@ export function App() {
         });
 
         // OAuth round-trips: Google sign-in (?auth=google&status=...) and
-        // YouTube channel connect (?yt=connected|error)
+        // YouTube channel connect (?yt=connected|error), Instagram connect
+        // (?ig=connected|error)
         const params = new URLSearchParams(window.location.search);
         const yt = params.get("yt");
+        const ig = params.get("ig");
         const authProvider = params.get("auth"); // "google"
         const authStatus = params.get("status"); // "ok" | "error"
         const authMsg = params.get("msg");
@@ -54,7 +56,17 @@ export function App() {
           }
         }
 
-        if (yt || authProvider) window.history.replaceState(null, "", window.location.pathname);
+        if (ig && me.user) {
+          if (ig === "connected") {
+            toast.success("Instagram account connected — ready to publish Reels!");
+            setView("channels");
+          } else if (ig === "error") {
+            toast.error(`Instagram connect failed: ${params.get("msg") || "unknown error"}`);
+            setView("channels");
+          }
+        }
+
+        if (yt || ig || authProvider) window.history.replaceState(null, "", window.location.pathname);
       })
       .catch(() => setSession({ user: null }))
       .finally(() => setBooted(true));

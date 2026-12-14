@@ -1,0 +1,14 @@
+[build]
+  command = "prisma generate && next build"
+  publish = ".next"
+
+[build.environment]
+  NODE_VERSION = "20"
+  NEXT_USE_RUNTIME = "true"
+
+[[plugins]]
+  package = "@netlify/plugin-nextjs"
+
+# Long-running API routes (render, publish) need more than the default 10s timeout
+[functions]
+  node_bundler = "esbuild"

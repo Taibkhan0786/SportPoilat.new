@@ -23,6 +23,8 @@ function lanOrigins(): string[] {
 
 const nextConfig: NextConfig = {
   output: "standalone",
+  // Vercel/Netlify handle their own output format — standalone is for Docker.
+  // Keeping it off makes the build work on all platforms without special flags.
   allowedDevOrigins: lanOrigins(),
   // Hide the Next.js dev-tools button in the bottom-left corner — it overlaps
   // the ShortsPilot assistant FAB (dev mode only).

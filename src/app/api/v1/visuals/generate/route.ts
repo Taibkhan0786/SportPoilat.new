@@ -27,7 +27,7 @@ export const POST = handler(async (req: NextRequest) => {
   const script = await db.script.findUnique({ where: { id: body.scriptId } });
   if (!script || script.userId !== user.id) throw new HttpError(404, "Script not found");
 
-  const scenes = safeJsonParse<{ sceneNumber: number; visualPrompt: string; caption: string }[]>(script.scenes, []);
+  const scenes = safeJsonParse<{ sceneNumber: number; visualPrompt: string; narration?: string; caption: string }[]>(script.scenes, []);
   if (scenes.length === 0) throw new HttpError(400, "Script has no scenes");
 
   const target = body.sceneNumbers?.length

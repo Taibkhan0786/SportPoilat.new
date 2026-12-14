@@ -14,6 +14,7 @@ import { toast } from "sonner";
 import {
   Youtube, Loader2, Plus, Trash2, Users, Eye, Film, ThumbsUp, MessageSquare,
   ArrowLeft, RefreshCw, ExternalLink, Settings2, Radio, TrendingUp, Info, KeyRound, FlaskConical,
+  Instagram, CalendarDays,
 } from "lucide-react";
 import {
   ResponsiveContainer, LineChart, Line, XAxis, YAxis, Tooltip, CartesianGrid, Legend,
@@ -220,6 +221,279 @@ export function Channels() {
         isAdmin={user?.role === "ADMIN"}
         onConnected={load}
       />
+
+      <InstagramSection />
+      <MorePlatformsSection />
+    </div>
+  );
+}
+
+// ================= More platforms (Facebook / LinkedIn / WhatsApp) =================
+
+type GenericAccount = { id: string; status: string; pageName?: string; name?: string; displayName?: string; username?: string; [k: string]: unknown };
+
+function MorePlatformsSection() {
+  const PLATFORMS = [
+    { id: "facebook", label: "Facebook", desc: "Publish posts, photos & videos to your Facebook Page.", authUrl: "/api/v1/facebook/auth", accountsUrl: "/api/v1/facebook/accounts" },
+    { id: "linkedin", label: "LinkedIn", desc: "Publish professional posts to your LinkedIn feed.", authUrl: "/api/v1/linkedin/auth", accountsUrl: "/api/v1/linkedin/accounts" },
+    { id: "whatsapp", label: "WhatsApp", desc: "Send broadcasts & auto-reply via the WhatsApp Cloud API.", authUrl: null, accountsUrl: "/api/v1/whatsapp/accounts" },
+  ] as const;
+
+  return (
+    <div className="mt-10 space-y-6">
+      <SectionHeader
+        title="More platforms"
+        description="Connect Facebook, LinkedIn & WhatsApp to publish and engage from one place."
+      />
+      <div className="grid gap-4 md:grid-cols-3">
+        {PLATFORMS.map((p) => (
+          <PlatformCard key={p.id} {...p} />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function PlatformCard({
+  label,
+  desc,
+  authUrl,
+  accountsUrl,
+}: {
+  id: string;
+  label: string;
+  desc: string;
+  authUrl: string | null;
+  accountsUrl: string;
+}) {
+  const [accounts, setAccounts] = useState<GenericAccount[]>([]);
+  const [connecting, setConnecting] = useState(false);
+
+  const load = useCallback(() => {
+    api
+      .get<{ accounts: GenericAccount[]; configured: boolean }>(accountsUrl)
+      .then((d) => setAccounts(d.accounts))
+      .catch(() => {});
+  }, [accountsUrl]);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  async function connect() {
+    setConnecting(true);
+    try {
+      if (authUrl) {
+        const d = await api.get<{ url: string }>(authUrl);
+        window.location.href = d.url;
+      } else {
+        // WhatsApp: no OAuth — create the account from admin-configured Cloud API credentials
+        await api.post(accountsUrl, {});
+        toast.success(`${label} connected`);
+        load();
+      }
+    } catch (e) {
+      toastError(e);
+    }
+    setConnecting(false);
+  }
+
+  async function disconnect(accId: string) {
+    try {
+      await api.del(`${accountsUrl}/${accId}`);
+      setAccounts((l) => l.filter((a) => a.id !== accId));
+      toast.success(`${label} disconnected`);
+    } catch (e) {
+      toastError(e);
+    }
+  }
+
+  return (
+    <Card className="border-border/60">
+      <CardContent className="space-y-3 p-5">
+        <div>
+          <h3 className="font-semibold">{label}</h3>
+          <p className="text-xs text-muted-foreground">{desc}</p>
+        </div>
+        {accounts.length === 0 ? (
+          <p className="text-xs text-muted-foreground">No account connected.</p>
+        ) : (
+          accounts.map((a) => (
+            <div key={a.id} className="flex items-center justify-between rounded-md border p-2 text-sm">
+              <span className="truncate">{String(a.pageName ?? a.name ?? a.displayName ?? a.username ?? "account")}</span>
+              <Button
+                size="sm"
+                variant="ghost"
+                className="text-muted-foreground hover:text-destructive"
+                onClick={() => disconnect(a.id)}
+              >
+                <Trash2 className="mr-1 h-3.5 w-3.5" /> Disconnect
+              </Button>
+            </div>
+          ))
+        )}
+        <Button size="sm" onClick={connect} disabled={connecting} className="w-full gap-2">
+          {connecting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />} Connect {label}
+        </Button>
+      </CardContent>
+    </Card>
+  );
+}
+
+// ================= Instagram section =================
+
+type InstagramAccount = {
+  id: string;
+  igUserId: string;
+  username: string;
+  name?: string | null;
+  profilePic?: string | null;
+  followers: number;
+  mediaCount: number;
+  status: string;
+  mode: string;
+  connectedAt: string;
+  lastSyncedAt?: string | null;
+  lastSyncError?: string | null;
+  connected: boolean;
+  demo: boolean;
+};
+
+const IG_MODE_BADGE: Record<string, { label: string; cls: string }> = {
+  oauth: { label: "OAUTH 2.0", cls: "bg-pink-500/15 text-pink-600 border-pink-500/30" },
+  sandbox: { label: "SANDBOX", cls: "bg-amber-500/15 text-amber-600 border-amber-500/30" },
+};
+
+function InstagramSection() {
+  const [accounts, setAccounts] = useState<InstagramAccount[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [connecting, setConnecting] = useState(false);
+  const [configured, setConfigured] = useState(false);
+
+  const load = useCallback(() => {
+    api
+      .get<{ accounts: InstagramAccount[]; configured: boolean }>("/api/v1/instagram/accounts")
+      .then((d) => {
+        setAccounts(d.accounts);
+        setConfigured(d.configured);
+      })
+      .catch(() => {})
+      .finally(() => setLoading(false));
+  }, []);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  async function connectInstagram() {
+    setConnecting(true);
+    try {
+      const d = await api.get<{ url: string }>("/api/v1/instagram/auth");
+      // Redirect to the Meta OAuth URL (or the in-app demo callback)
+      window.location.href = d.url;
+    } catch (e) {
+      toastError(e);
+      setConnecting(false);
+    }
+  }
+
+  async function disconnect(id: string) {
+    try {
+      await api.del(`/api/v1/instagram/accounts/${id}`);
+      setAccounts((l) => l.filter((a) => a.id !== id));
+      toast.success("Instagram account disconnected");
+    } catch (e) {
+      toastError(e);
+    }
+  }
+
+  return (
+    <div className="mt-10">
+      <SectionHeader
+        title="Instagram Accounts"
+        description="Connect an Instagram business account via Meta OAuth 2.0 to publish Reels directly from the Studio."
+        actions={
+          <Button onClick={connectInstagram} disabled={connecting}>
+            {connecting ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Plus className="mr-2 h-4 w-4" />}
+            Connect Instagram
+          </Button>
+        }
+      />
+
+      {loading ? (
+        <div className="flex justify-center py-10"><Spinner className="h-6 w-6 text-primary" /></div>
+      ) : accounts.length === 0 ? (
+        <EmptyState
+          icon={<Instagram className="h-6 w-6" />}
+          title="No Instagram accounts connected"
+          description={
+            configured
+              ? "Connect an Instagram business account via Meta OAuth 2.0 to enable Reels publishing."
+              : "Sandbox mode available — connect a demo account to exercise the publish pipeline, or ask an admin to configure Meta app credentials."
+          }
+          action={<Button onClick={connectInstagram}>Connect Instagram</Button>}
+        />
+      ) : (
+        <div className="grid gap-4 md:grid-cols-2">
+          {accounts.map((a) => {
+            const badge = IG_MODE_BADGE[a.mode] ?? IG_MODE_BADGE.sandbox;
+            return (
+              <Card key={a.id} className="border-border/60">
+                <CardContent className="p-5">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex min-w-0 items-center gap-3">
+                      {a.profilePic ? (
+                        <img src={a.profilePic} alt={`${a.username} avatar`} className="h-11 w-11 shrink-0 rounded-full object-cover" />
+                      ) : (
+                        <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-pink-500 to-violet-600">
+                          <Instagram className="h-5 w-5 text-white" />
+                        </div>
+                      )}
+                      <div className="min-w-0">
+                        <h3 className="truncate font-semibold">{a.username}</h3>
+                        <p className="truncate text-xs text-muted-foreground">{a.name || `@${a.username}`}</p>
+                      </div>
+                    </div>
+                    <StatusBadge status={a.status} />
+                  </div>
+
+                  <div className="mt-4 grid grid-cols-3 gap-2 text-center">
+                    <div className="rounded-lg bg-card/60 px-2 py-2">
+                      <div className="flex items-center justify-center gap-1 text-sm font-semibold"><Users className="h-3.5 w-3.5 text-muted-foreground" /> {fmt(a.followers)}</div>
+                      <div className="text-[10px] uppercase tracking-wide text-muted-foreground">Followers</div>
+                    </div>
+                    <div className="rounded-lg bg-card/60 px-2 py-2">
+                      <div className="flex items-center justify-center gap-1 text-sm font-semibold"><Film className="h-3.5 w-3.5 text-muted-foreground" /> {fmt(a.mediaCount)}</div>
+                      <div className="text-[10px] uppercase tracking-wide text-muted-foreground">Posts</div>
+                    </div>
+                    <div className="rounded-lg bg-card/60 px-2 py-2">
+                      <div className="flex items-center justify-center gap-1 text-sm font-semibold"><CalendarDays className="h-3.5 w-3.5 text-muted-foreground" /> {new Date(a.connectedAt).toLocaleDateString()}</div>
+                      <div className="text-[10px] uppercase tracking-wide text-muted-foreground">Connected</div>
+                    </div>
+                  </div>
+
+                  <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                    <Badge variant="outline" className={`text-[10px] ${badge.cls}`}>{badge.label}</Badge>
+                    <span>Synced {timeAgo(a.lastSyncedAt)}</span>
+                    {a.lastSyncError && <span className="text-destructive">· sync error</span>}
+                  </div>
+
+                  <div className="mt-4 flex items-center justify-end">
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="text-muted-foreground hover:text-destructive"
+                      onClick={() => disconnect(a.id)}
+                    >
+                      <Trash2 className="mr-1 h-3.5 w-3.5" /> Disconnect
+                    </Button>
+                  </div>
+                </CardContent>
+              </Card>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }

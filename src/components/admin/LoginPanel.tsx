@@ -8,8 +8,6 @@ import { Label } from "@/components/ui/label";
 import { api, toastError } from "@/components/spa/api";
 import { Clapperboard, Loader2, Lock, ShieldCheck } from "lucide-react";
 
-const DEMO = { email: "admin@shortspilot.ai", password: "admin12345" };
-
 export function LoginPanel({ onSuccess }: { onSuccess: () => void }) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -53,7 +51,7 @@ export function LoginPanel({ onSuccess }: { onSuccess: () => void }) {
                   id="admin-email"
                   type="email"
                   autoComplete="username"
-                  placeholder="admin@shortspilot.ai"
+                  placeholder="you@yourdomain.com"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   required
@@ -79,25 +77,6 @@ export function LoginPanel({ onSuccess }: { onSuccess: () => void }) {
             </form>
           </CardContent>
         </Card>
-
-        <div className="mt-4 rounded-xl border border-dashed border-border/60 bg-card/40 p-3.5 text-center text-xs text-muted-foreground">
-          <p className="font-medium text-foreground/80">Instance credentials</p>
-          <p className="mt-1 font-mono text-[11px] leading-relaxed">
-            {DEMO.email}<br />{DEMO.password}
-          </p>
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            className="mt-1.5 h-7 text-xs"
-            onClick={() => {
-              setEmail(DEMO.email);
-              setPassword(DEMO.password);
-            }}
-          >
-            Fill demo credentials
-          </Button>
-        </div>
 
         <p className="mt-4 text-center text-xs text-muted-foreground">
           Only accounts with the <span className="font-mono text-[11px] text-foreground/80">ADMIN</span> role can open this console.

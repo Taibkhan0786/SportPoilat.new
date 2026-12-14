@@ -122,7 +122,7 @@ export async function runAutomationPipeline(userId: string) {
     const visualCredits = spec.scenes.length * 1.5;
     await chargeCredits(userId, "visual_per_scene", `Automation: visuals — ${idea.topic}`, undefined, spec.scenes.length);
     const { visuals } = await generateVisualsForScenes({
-      prompts: spec.scenes.map((s) => ({ sceneNumber: s.sceneNumber, visualPrompt: s.visualPrompt, caption: s.caption })),
+      prompts: spec.scenes.map((s) => ({ sceneNumber: s.sceneNumber, visualPrompt: s.visualPrompt, narration: s.narration, caption: s.caption })),
       style,
     });
     for (const v of visuals) {

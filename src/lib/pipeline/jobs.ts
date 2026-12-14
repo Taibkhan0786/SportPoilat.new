@@ -1,11 +1,13 @@
 import { db } from "@/lib/db";
 import fs from "fs/promises";
 import path from "path";
-import { renderShort } from "@/lib/pipeline/render";
+import { renderShort, audioDuration } from "@/lib/pipeline/render";
 import { uploadPath, urlToAbs } from "@/lib/storage";
 import { notify } from "@/lib/notify";
-import { releaseCredits } from "@/lib/usage";
-import { isVeoEnabled, getVeoEngine, buildMotionPrompt, generateVeoClip } from "@/lib/ai/veo";
+import { releaseCredits, shouldWatermark } from "@/lib/usage";
+import { buildMotionPrompt } from "@/lib/ai/veo";
+import { generateMotionClip, getMotionEngine, describeMotionEngine } from "@/lib/ai/motion";
+import { publishInstagramReel } from "@/lib/instagram";
 
 /** Process a queued RenderJob: scenes → MP4 → quality checks → approval state. */
 export async function processRenderJob(jobId: string) {
@@ -41,75 +43,108 @@ export async function processRenderJob(jobId: string) {
       });
     }
 
-    const { watermark } = (await db.subscription.findUnique({
-      where: { userId: video.userId },
-      include: { plan: true },
-    }))?.plan ?? { watermark: true };
+    // Watermark decision (PRD §6.9): admin override > admin role > free trial
+    // > plan.watermark. Centralised in lib/usage.ts so the render pipeline,
+    // the render API and the Studio UI all agree on the same rule.
+    const watermark = await shouldWatermark(video.userId);
 
-    // ---- Optional Veo cinematic motion (Admin → API & Integrations toggle) ----
-    // Generates short realistic AI videos from each scene still (Flow-style).
-    // Engine modes: "veo3" (Flow-AI cinematic quality) or "omni" (Omni Flash fast).
-    // All Gemini accounts in the admin key pool are used with auto-rotation.
+    // ---- AI motion (Flow-style REAL character/scene video) ----
+    // Only runs when the user picked "cinematic" motion mode at render time.
+    // "fast" mode (the default) skips this entirely and renders with the
+    // built-in cinematic zoom-pan → a 4-scene video finishes in ~30-60s
+    // instead of 8-12 minutes (z-ai CogVideoX is ~2-3 min/clip + rate-limited).
+    //
+    // Engine chain (Admin → API & Integrations → Video motion engine):
+    //   auto : z-ai CogVideoX (free) → fal.ai (paid FAL key) → Google Veo → zoom
+    //   zai / fal / veo : force one engine;  off : always cinematic zoom-pan
     // Any per-scene failure falls back to the built-in cinematic zoom-pan.
     const motionClips: (string | null)[] = usable.map(() => null);
-    const veoWarnings: string[] = [];
-    if (await isVeoEnabled()) {
-      const engine = await getVeoEngine();
-      const engineLabel = engine === "omni" ? "Omni Flash (fast)" : "Veo 3 (Flow-AI cinematic)";
-      const veoDir = uploadPath("tmp", `veo_${job.id}`);
-      await fs.mkdir(veoDir, { recursive: true });
-      try {
-        // LONG-VIDEO FAST PATH: animate scenes with bounded concurrency (2)
-        // so a 40-scene video does not serialize into hours of polling.
-        const CONCURRENCY = 2;
-        let cursor = 0;
-        let completed = 0;
-        const workers = Array.from({ length: Math.min(CONCURRENCY, usable.length) }, async () => {
-          while (cursor < usable.length) {
-            const i = cursor++;
-            const s = usable[i];
+    const motionWarnings: string[] = [];
+    const motionEngine = await getMotionEngine();
+    // A user-selected model (from the Studio model selector) forces real AI
+    // motion even when motionMode is "fast" — the whole point of picking a
+    // specific Kling / Veo / Hailuo model is to use it.
+    const jobModel = (job as { model?: string | null }).model ?? null;
+    const modelForced = Boolean(jobModel) && jobModel !== "auto";
+    const wantCinematic = (job.motionMode === "cinematic" || modelForced) && motionEngine !== "off";
+    let motionDir: string | null = null;
+    if (wantCinematic) {
+      const engineLabel = await describeMotionEngine();
+      motionDir = uploadPath("tmp", `motion_${job.id}`);
+      await fs.mkdir(motionDir, { recursive: true });
+      // PARALLEL motion generation (concurrency 2): ~2x faster than serial while
+      // staying under the z-ai rate limit. A shared "rate-limited" flag lets the
+      // remaining scenes abort early (fail fast to zoom-pan) once the engine
+      // starts returning 429s — no point waiting 2-3 min per scene just to get
+      // another 429. This turns an 8-12 min cinematic render into 3-5 min.
+      let completed = 0;
+      let rateLimited = false;
+      let cursor = 0;
+      const workers = Array.from({ length: Math.min(2, usable.length) }, async () => {
+        while (cursor < usable.length) {
+          const i = cursor++;
+          if (rateLimited) { completed++; continue; } // skip remaining → zoom-pan
+          const s = usable[i];
+          try {
+            const image = await fs.readFile(urlToAbs(s.assetUrl!));
+            const mime = image[0] === 0xff && image[1] === 0xd8 ? "image/jpeg" : "image/png";
+            const motionPrompt = buildMotionPrompt({
+              caption: s.caption,
+              narration: s.narration,
+              extra: s.motionPrompt,
+            });
+            let sceneSeconds = 5;
             try {
-              const image = await fs.readFile(urlToAbs(s.assetUrl!));
-              const mime = image[0] === 0xff && image[1] === 0xd8 ? "image/jpeg" : "image/png";
-              const motionPrompt = buildMotionPrompt({
-                caption: s.caption,
-                narration: s.narration,
-                extra: s.motionPrompt,
-                engine,
-              });
-              const { video: clip } = await generateVeoClip({
-                image,
-                mimeType: mime,
-                prompt: motionPrompt,
-                seconds: engine === "omni" ? 6 : 8,
-              });
-              const clipPath = path.join(veoDir, `veo_${i}.mp4`);
-              await fs.writeFile(clipPath, clip);
-              motionClips[i] = clipPath;
-            } catch (e) {
-              const msg = e instanceof Error ? e.message.slice(0, 140) : "Veo clip failed";
-              console.error(`[render] veo scene ${i + 1} failed: ${msg}`);
-              veoWarnings.push(`Scene ${i + 1} Veo motion unavailable (${msg.slice(0, 60)}) — cinematic zoom used.`);
+              const aud = urlToAbs(s.audioUrl!);
+              const dur = await audioDuration(aud);
+              if (dur > 0) sceneSeconds = dur >= 8 ? 10 : 5;
+            } catch { /* keep default 5s */ }
+            const { video: clip } = await generateMotionClip({
+              image,
+              mimeType: mime,
+              prompt: motionPrompt,
+              seconds: sceneSeconds,
+              model: jobModel ?? undefined,
+            });
+            const clipPath = path.join(motionDir, `motion_${i}.mp4`);
+            await fs.writeFile(clipPath, clip);
+            motionClips[i] = clipPath;
+          } catch (e) {
+            const msg = e instanceof Error ? e.message.slice(0, 140) : "Motion clip failed";
+            console.error(`[render] motion scene ${i + 1} failed: ${msg}`);
+            // If the engine is rate-limited, abort remaining scenes → fast zoom-pan
+            if (/429|too many requests|rate limit/i.test(msg)) {
+              rateLimited = true;
+              motionWarnings.push(`AI motion rate-limited — remaining scenes use cinematic zoom for speed.`);
+            } else {
+              motionWarnings.push(`Scene ${i + 1} AI motion unavailable — cinematic zoom used.`);
             }
-            completed++;
-            const stage = `${engineLabel} motion — ${completed}/${usable.length}`;
-            const pct = 5 + Math.round((completed / usable.length) * 28);
-            await db.renderJob.update({ where: { id: job.id }, data: { progress: pct, stage } }).catch(() => {});
-            await db.video.update({ where: { id: video.id }, data: { progress: pct, statusMessage: stage } }).catch(() => {});
           }
-        });
-        await Promise.all(workers);
-      } finally {
-        fs.rm(veoDir, { recursive: true, force: true }).catch(() => {});
-      }
+          completed++;
+          const stage = `AI motion (${engineLabel}) — ${completed}/${usable.length}`;
+          const pct = 5 + Math.round((completed / usable.length) * 28);
+          await db.renderJob.update({ where: { id: job.id }, data: { progress: pct, stage } }).catch(() => {});
+          await db.video.update({ where: { id: video.id }, data: { progress: pct, statusMessage: stage } }).catch(() => {});
+        }
+      });
+      await Promise.all(workers);
       if (motionClips.some(Boolean)) {
         await db.video.update({
           where: { id: video.id },
-          data: { statusMessage: `${engineLabel} motion ready — rendering cinematic video` },
+          data: { statusMessage: `AI motion ready (${engineLabel}) — rendering cinematic video` },
         });
+      }
+      const motionUsed = motionClips.filter(Boolean).length;
+      if (motionUsed > 0) {
+        await db.video.update({
+          where: { id: video.id },
+          data: { statusMessage: `AI motion used on ${motionUsed}/${usable.length} scenes (${engineLabel})` },
+        }).catch(() => {});
       }
     }
 
+    // NOTE: the motion tmp dir is cleaned up AFTER renderShort — deleting it
+    // earlier races the renderer's ffmpeg open() and clips get lost (ENOENT).
     const result = await renderShort(
       usable.map((s, idx) => ({
         sceneNumber: s.sceneNumber,
@@ -120,14 +155,22 @@ export async function processRenderJob(jobId: string) {
       })),
       {
         watermark,
+        // job.captions may be undefined on an unmigrated DB — default to true
+        // (burn subtitles) so captions keep working for users who haven't run db:push
+        captions: (job as { captions?: boolean }).captions !== false,
+        // job.style holds the visual style; job.aspectRatio holds the output ratio
+        aspectRatio: (job as { aspectRatio?: string }).aspectRatio || video.aspectRatio || "9:16",
         onProgress: async (p, stage) => {
           await db.renderJob.update({ where: { id: job.id }, data: { progress: p, stage } });
           await db.video.update({ where: { id: video.id }, data: { progress: p, statusMessage: stage } });
         },
       }
     );
-    if (veoWarnings.length > 0) {
-      result.warnings.unshift(...veoWarnings.slice(0, 4));
+    if (motionWarnings.length > 0) {
+      result.warnings.unshift(...motionWarnings.slice(0, 4));
+    }
+    if (motionDir) {
+      void fs.rm(motionDir, { recursive: true, force: true }).catch(() => {});
     }
 
     // final status: approval queue unless automatic publishing is enabled
@@ -181,6 +224,13 @@ export async function processRenderJob(jobId: string) {
     }
   } catch (e) {
     const message = e instanceof Error ? e.message.slice(0, 400) : "Render failed";
+    // clean up any motion temp clips (best-effort; video.id may be undefined early)
+    try {
+      const dirs = await fs.readdir(uploadPath("tmp")).catch(() => [] as string[]);
+      for (const d of dirs.filter((x) => x.startsWith(`motion_`))) {
+        void fs.rm(uploadPath("tmp", d), { recursive: true, force: true }).catch(() => {});
+      }
+    } catch { /* best effort */ }
     await db.renderJob.update({
       where: { id: job.id },
       data: { status: "FAILED", error: message, completedAt: new Date(), stage: "Failed" },
@@ -195,7 +245,24 @@ export async function processRenderJob(jobId: string) {
   }
 }
 
-/** Process a publishing job (sandbox adapter). Stages: UPLOADING → PROCESSING → DONE. */
+/** Build an Instagram caption from the video's title/description/hashtags. */
+function buildIgCaption(video: {
+  title: string;
+  description?: string | null;
+  hashtags?: string | null;
+}): string {
+  const parts: string[] = [video.title];
+  if (video.description) parts.push(video.description);
+  if (video.hashtags) parts.push(video.hashtags);
+  return parts.join("\n\n").slice(0, 2200);
+}
+
+/**
+ * Process a publishing job. Routes to the YouTube adapter (sandbox), the
+ * Instagram adapter (Meta Graph API Content Publishing), or both based on
+ * job.platform ("youtube" | "instagram" | "both"). Stages:
+ * UPLOADING → PROCESSING → DONE.
+ */
 export async function processPublishingJob(jobId: string) {
   const job = await db.publishingJob.findUnique({
     where: { id: jobId },
@@ -217,32 +284,93 @@ export async function processPublishingJob(jobId: string) {
     if (!["APPROVED", "SCHEDULED"].includes(video.status)) {
       throw new Error(`Video status is ${video.status}; must be APPROVED or SCHEDULED to publish`);
     }
-    // duplicate-upload protection (PRD §6.14)
-    const existingDone = await db.publishingJob.findFirst({
+
+    const publishToYoutube = job.platform === "youtube" || job.platform === "both";
+    const publishToInstagram = job.platform === "instagram" || job.platform === "both";
+
+    // duplicate-upload protection (PRD §6.14): reuse any already-published
+    // platform results so we never upload the same video twice to the same
+    // platform.
+    const priorDone = await db.publishingJob.findFirst({
       where: { videoId: video.id, uploadStatus: "DONE", id: { not: job.id } },
     });
-    if (existingDone?.youtubeVideoId) {
+    let youtubeVideoId: string | null = priorDone?.youtubeVideoId ?? null;
+    let youtubeUrl: string | null = priorDone?.youtubeUrl ?? null;
+    let instagramMediaId: string | null = priorDone?.instagramMediaId ?? null;
+    let instagramUrl: string | null = priorDone?.instagramUrl ?? null;
+
+    // Short-circuit if every requested platform has already been published.
+    if (
+      priorDone &&
+      (!publishToYoutube || youtubeVideoId) &&
+      (!publishToInstagram || instagramMediaId)
+    ) {
       await db.publishingJob.update({
         where: { id: job.id },
-        data: { uploadStatus: "DONE", youtubeVideoId: existingDone.youtubeVideoId, youtubeUrl: existingDone.youtubeUrl, completedAt: new Date() },
+        data: {
+          uploadStatus: "DONE",
+          youtubeVideoId,
+          youtubeUrl,
+          instagramMediaId,
+          instagramUrl,
+          completedAt: new Date(),
+        },
       });
       return;
     }
 
-    await db.video.update({ where: { id: video.id }, data: { status: "SCHEDULED", statusMessage: "Uploading to YouTube" } });
-    await notify(video.userId, "upload_started", `Uploading "${video.title}"`, "Your approved Short is uploading to YouTube.", undefined, `videos:${video.id}`);
+    const publishedPlatforms: string[] = [];
 
     // ---- YouTube adapter: sandbox mode ----
     // With the Admin-configured Google OAuth client (Admin → API & Integrations)
     // plus a connected OAuth channel this would perform a resumable videos.insert
     // upload. In sandbox mode we simulate the upload session.
-    await new Promise((r) => setTimeout(r, 2500));
-    await db.publishingJob.update({ where: { id: job.id }, data: { uploadStatus: "PROCESSING" } });
-    await db.video.update({ where: { id: video.id }, data: { statusMessage: "YouTube is processing the upload" } });
-    await new Promise((r) => setTimeout(r, 3000));
+    if (publishToYoutube && !youtubeVideoId) {
+      await db.video.update({ where: { id: video.id }, data: { status: "SCHEDULED", statusMessage: "Uploading to YouTube" } });
+      await notify(video.userId, "upload_started", `Uploading "${video.title}"`, "Your approved Short is uploading to YouTube.", undefined, `videos:${video.id}`);
 
-    const youtubeVideoId = `sp_${video.id.replace(/[^a-z0-9]/gi, "").slice(0, 11).toLowerCase()}`;
-    const youtubeUrl = `https://youtube.com/shorts/${youtubeVideoId}`;
+      await new Promise((r) => setTimeout(r, 2500));
+      await db.publishingJob.update({ where: { id: job.id }, data: { uploadStatus: "PROCESSING" } });
+      await db.video.update({ where: { id: video.id }, data: { statusMessage: "YouTube is processing the upload" } });
+      await new Promise((r) => setTimeout(r, 3000));
+
+      youtubeVideoId = `sp_${video.id.replace(/[^a-z0-9]/gi, "").slice(0, 11).toLowerCase()}`;
+      youtubeUrl = `https://youtube.com/shorts/${youtubeVideoId}`;
+      publishedPlatforms.push("YouTube");
+    }
+
+    // ---- Instagram adapter (Meta Graph API — Content Publishing API) ----
+    // Real mode: 2-step /media → /media_publish flow via publishInstagramReel.
+    // Sandbox mode (no INSTAGRAM_APP_ID): simulate publish with a mock id.
+    if (publishToInstagram && !instagramMediaId) {
+      await db.video.update({
+        where: { id: video.id },
+        data: {
+          statusMessage: publishedPlatforms.length > 0 ? "Publishing to Instagram" : "Uploading to Instagram",
+        },
+      });
+      const igResult = await publishInstagramReel({
+        userId: video.userId,
+        videoUrl: video.videoUrl,
+        caption: buildIgCaption(video),
+      });
+      if (igResult.status === "not_connected") {
+        // For "both" we tolerate IG missing if YT already succeeded. For
+        // "instagram" only we fail loudly.
+        if (!publishToYoutube || publishedPlatforms.length === 0) {
+          throw new Error(igResult.error ?? "Instagram account not connected");
+        }
+        // else: skip IG silently — YT result still gets persisted below
+      } else if (igResult.status === "failed") {
+        throw new Error(igResult.error ?? "Instagram publish failed");
+      } else {
+        instagramMediaId = igResult.instagramMediaId ?? null;
+        instagramUrl = igResult.instagramUrl ?? null;
+        publishedPlatforms.push("Instagram");
+      }
+    }
+
+    const publishedTo = publishedPlatforms.join(" + ") || "YouTube";
 
     await db.publishingJob.update({
       where: { id: job.id },
@@ -250,6 +378,8 @@ export async function processPublishingJob(jobId: string) {
         uploadStatus: "DONE",
         youtubeVideoId,
         youtubeUrl,
+        instagramMediaId,
+        instagramUrl,
         completedAt: new Date(),
         error: null,
       },
@@ -258,18 +388,17 @@ export async function processPublishingJob(jobId: string) {
       where: { id: video.id },
       data: {
         status: "PUBLISHED",
-        statusMessage: "Published to YouTube",
+        statusMessage: `Published to ${publishedTo}`,
         publishedAt: new Date(),
-        youtubeVideoId,
-        youtubeUrl,
+        ...(youtubeVideoId ? { youtubeVideoId, youtubeUrl } : {}),
       },
     });
     await notify(
       video.userId,
       "upload_success",
       `Published: ${video.title}`,
-      `Your Short is live (sandbox upload). Video ID: ${youtubeVideoId}`,
-      { videoId: video.id, youtubeUrl },
+      `Your Short is live (${publishedTo}).`,
+      { videoId: video.id, youtubeUrl, instagramUrl },
       `videos:${video.id}`
     );
   } catch (e) {

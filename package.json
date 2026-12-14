@@ -1,11 +1,12 @@
 {
-  "name": "nextjs_tailwind_shadcn_ts",
-  "version": "0.2.1",
+  "name": "shortspilot-ai",
+  "version": "8.0.0",
   "private": true,
   "scripts": {
     "dev": "node scripts/dev.js",
-    "build": "next build && node scripts/postbuild.js",
-    "start": "node .next/standalone/server.js",
+    "build": "prisma generate && next build",
+    "build:local": "next build && node scripts/postbuild.js",
+    "start": "next start",
     "lint": "eslint .",
     "render-test": "tsx scripts/render-test.ts",
     "db:push": "prisma db push --accept-data-loss",
@@ -14,7 +15,7 @@
     "db:migrate": "prisma migrate dev",
     "db:reset": "prisma migrate reset",
     "setup": "prisma generate && prisma db push && tsx prisma/seed.ts",
-    "postinstall": "prisma generate && prisma db push || echo \"[setup] prisma db push skipped - run 'npx prisma db push' manually if you see Unknown argument errors\"",
+    "postinstall": "prisma generate || echo \"[setup] prisma generate skipped\"",
     "test:gemini": "node --experimental-strip-types tests/gemini.test.mts"
   },
   "dependencies": {

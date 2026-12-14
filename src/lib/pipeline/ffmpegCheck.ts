@@ -1,4 +1,5 @@
 import { execFile } from "child_process";
+import { ffmpegBin, ffprobeBin } from "./ffmpeg-bin";
 
 /**
  * FFmpeg availability & capability preflight + failure-reason parser.
@@ -58,34 +59,38 @@ function probe(cmd: string, args: string[], timeoutMs = 20000): Promise<ProbeRes
   });
 }
 
-let cached: Promise<FfmpegStatus> | null = null;
+let cached: FfmpegStatus | null = null;
 
 /**
  * One-shot check (cached per process) that the render pipeline can run:
- * 1) ffmpeg exists on PATH, 2) ffprobe exists (some manual installs copy only ffmpeg.exe),
+ * 1) ffmpeg exists (PATH or well-known absolute locations), 2) ffprobe exists,
  * 3) the build has libx264, 4) the build has zoompan + drawtext filters.
+ *
+ * Only SUCCESSFUL results are cached — a failed check re-probes on the next
+ * call so a transient spawn error (or a sandbox PATH that got fixed mid-run)
+ * never pins the pipeline to a false "not installed" state.
  */
-export function checkFfmpegReady(): Promise<FfmpegStatus> {
-  if (cached) return cached;
-  cached = (async (): Promise<FfmpegStatus> => {
+export async function checkFfmpegReady(): Promise<FfmpegStatus> {
+  if (cached && cached.ok) return cached;
+  const result = await (async (): Promise<FfmpegStatus> => {
     const notInstalled = (what: string): FfmpegStatus => ({
       ok: false,
       problem: `${what} is not installed or not on PATH`,
       hint: installHint(),
     });
 
-    const ff = await probe("ffmpeg", ["-version"]);
+    const ff = await probe(ffmpegBin(), ["-version"]);
     if (!ff.ran || ff.timedOut) return notInstalled("FFmpeg");
     const versionLine = ff.stdout.split("\n")[0]?.trim() || "";
     // Windows "App execution alias" stubs launch but produce no version banner.
     if (!/ffmpeg version/i.test(versionLine)) return notInstalled("FFmpeg");
 
-    const fp = await probe("ffprobe", ["-version"]);
+    const fp = await probe(ffprobeBin(), ["-version"]);
     if (!fp.ran || fp.timedOut || !/ffprobe version|ffmpeg version/i.test(fp.stdout.split("\n")[0] || "")) {
       return notInstalled("ffprobe");
     }
 
-    const enc = await probe("ffmpeg", ["-hide_banner", "-encoders"]);
+    const enc = await probe(ffmpegBin(), ["-hide_banner", "-encoders"]);
     if (enc.ran && !/libx264/.test(enc.stdout)) {
       return {
         ok: false,
@@ -94,7 +99,7 @@ export function checkFfmpegReady(): Promise<FfmpegStatus> {
       };
     }
 
-    const filters = await probe("ffmpeg", ["-hide_banner", "-filters"]);
+    const filters = await probe(ffmpegBin(), ["-hide_banner", "-filters"]);
     if (filters.ran) {
       const missing = ["zoompan", "drawtext"].filter((f) => !new RegExp(`\\s${f}\\s`).test(filters.stdout));
       if (missing.length > 0) {
@@ -108,10 +113,10 @@ export function checkFfmpegReady(): Promise<FfmpegStatus> {
 
     return { ok: true, version: versionLine };
   })();
-  cached.catch(() => {
-    cached = null; // never cache unexpected crashes — retry next render
-  });
-  return cached;
+  // Cache only successful checks; failures must be re-tried (sandbox PATH can
+  // be fixed mid-process, or a transient spawn error should not pin failure).
+  if (result.ok) cached = result;
+  return result;
 }
 
 /** Human message for a failed preflight, ready to throw. */

@@ -4,8 +4,9 @@ import { create } from "zustand";
 
 export type ViewId =
   | "dashboard" | "studio" | "ideas" | "scripts" | "voice" | "media"
-  | "videos" | "calendar" | "automation" | "channels" | "analytics"
-  | "billing" | "usage" | "settings" | "admin" | "onboarding";
+  | "videos" | "calendar" | "automation" | "workflows" | "channels" | "analytics"
+  | "billing" | "usage" | "settings" | "admin" | "onboarding"
+  | "marketing" | "inbox";
 
 export type SessionUser = { id: string; email: string; name: string; role: string };
 export type Profile = {
@@ -45,8 +46,8 @@ type AppState = {
 
 const VALID_VIEWS: ViewId[] = [
   "dashboard", "studio", "ideas", "scripts", "voice", "media",
-  "videos", "calendar", "automation", "channels", "analytics",
-  "billing", "usage", "settings", "admin",
+  "videos", "calendar", "automation", "workflows", "channels", "analytics",
+  "billing", "usage", "settings", "admin", "marketing", "inbox",
 ];
 
 export const useApp = create<AppState>((set) => ({

@@ -1,12 +1,13 @@
 // ShortsPilot AI — Database Schema (PRD §10)
-// SQLite via Prisma. JSON-ish fields are stored as String (SQLite-safe).
+// PostgreSQL via Prisma. Works on Vercel/Netlify (Neon, Supabase, Vercel Postgres).
+// JSON-ish fields are stored as String (works in both SQLite and Postgres).
 
 generator client {
   provider = "prisma-client-js"
 }
 
 datasource db {
-  provider = "sqlite"
+  provider = "postgresql"
   url      = env("DATABASE_URL")
 }
 
@@ -15,28 +16,35 @@ datasource db {
 // ============================================================
 
 model User {
-  id           String         @id @default(cuid())
-  email        String         @unique
+  id           String   @id @default(cuid())
+  email        String   @unique
   name         String
   passwordHash String
-  role         String         @default("USER") // USER | ADMIN
-  status       String         @default("ACTIVE") // ACTIVE | SUSPENDED
-  createdAt    DateTime       @default(now())
-  updatedAt    DateTime       @updatedAt
+  role         String   @default("USER") // USER | ADMIN
+  status       String   @default("ACTIVE") // ACTIVE | SUSPENDED
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
 
-  profile        UserProfile?
-  subscription   Subscription?
-  sessions       Session[]
-  channels       YouTubeChannel[]
-  ideas          ContentIdea[]
-  scripts        Script[]
-  videos         Video[]
-  assets         MediaAsset[]
-  automationRule AutomationRule?
-  creditLedger   CreditLedger[]
-  usageLogs      UsageLog[]
-  notifications  Notification[]
-  auditLogs      AuditLog[]
+  profile           UserProfile?
+  subscription      Subscription?
+  sessions          Session[]
+  channels          YouTubeChannel[]
+  instagramAccounts InstagramAccount[]
+  facebookAccounts  FacebookAccount[]
+  linkedinAccounts  LinkedInAccount[]
+  whatsappAccounts  WhatsAppAccount[]
+  conversations     Conversation[]
+  marketingCampaigns MarketingCampaign[]
+  ideas             ContentIdea[]
+  scripts           Script[]
+  videos            Video[]
+  assets            MediaAsset[]
+  automationRule    AutomationRule?
+  workflows         Workflow[]
+  creditLedger      CreditLedger[]
+  usageLogs         UsageLog[]
+  notifications     Notification[]
+  auditLogs         AuditLog[]
 }
 
 model Session {
@@ -52,25 +60,25 @@ model Session {
 }
 
 model UserProfile {
-  id           String  @id @default(cuid())
-  userId       String  @unique
-  user         User    @relation(fields: [userId], references: [id], onDelete: Cascade)
-  displayName  String?
-  timezone     String  @default("Asia/Kolkata")
-  niche        String  @default("")
-  audience     String  @default("")
-  language     String  @default("English")
-  scriptStyle  String  @default("educational") // educational | storytelling | commentary | entertainment
-  voiceId      String  @default("tongtong")
-  voiceSpeed   Float   @default(1.0)
-  visualStyle  String  @default("cinematic") // cinematic | cartoon | realistic | minimalist
-  duration     Int     @default(45) // target Short duration (seconds)
-  videosPerWeek Int    @default(3)
-  publishDays  String  @default("1,2,3,4,5") // 0=Sun..6=Sat
-  publishTime  String  @default("18:00")
-  approvalMode String  @default("approval") // manual | approval | automatic
-  monthlyLimit Float   @default(50) // user-configured spending cap (credits)
-  onboarded    Boolean @default(false)
+  id            String  @id @default(cuid())
+  userId        String  @unique
+  user          User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  displayName   String?
+  timezone      String  @default("Asia/Kolkata")
+  niche         String  @default("")
+  audience      String  @default("")
+  language      String  @default("English")
+  scriptStyle   String  @default("educational") // educational | storytelling | commentary | entertainment
+  voiceId       String  @default("tongtong")
+  voiceSpeed    Float   @default(1.0)
+  visualStyle   String  @default("cinematic") // cinematic | cartoon | realistic | minimalist
+  duration      Int     @default(45) // target Short duration (seconds)
+  videosPerWeek Int     @default(3)
+  publishDays   String  @default("1,2,3,4,5") // 0=Sun..6=Sat
+  publishTime   String  @default("18:00")
+  approvalMode  String  @default("approval") // manual | approval | automatic
+  monthlyLimit  Float   @default(50) // user-configured spending cap (credits)
+  onboarded     Boolean @default(false)
 }
 
 // ============================================================
@@ -78,33 +86,33 @@ model UserProfile {
 // ============================================================
 
 model Plan {
-  id            String @id
+  id            String  @id
   name          String
   price         Float // monthly price (USD-equivalent display)
-  priceInr      Int?   // monthly price in INR (Razorpay), null = INR billing unavailable
+  priceInr      Int? // monthly price in INR (Razorpay), null = INR billing unavailable
   shortsLimit   Int // videos per month
   channelsLimit Int
   watermark     Boolean @default(false)
-  features      String @default("[]") // JSON string[]
-  order         Int    @default(0)
+  features      String  @default("[]") // JSON string[]
+  order         Int     @default(0)
 
   subscriptions Subscription[]
 }
 
 model Subscription {
-  id             String   @id @default(cuid())
-  userId         String   @unique
-  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  planId         String
-  plan           Plan     @relation(fields: [planId], references: [id])
-  status         String   @default("TRIAL") // TRIAL | ACTIVE | CANCELLED | PAST_DUE
-  provider       String   @default("sandbox") // sandbox | stripe | razorpay
-  providerSubId  String?
-  periodStart    DateTime @default(now())
-  periodEnd      DateTime
-  cancelAtPeriodEnd Boolean @default(false)
-  createdAt      DateTime @default(now())
-  invoices       Invoice[]
+  id                String    @id @default(cuid())
+  userId            String    @unique
+  user              User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  planId            String
+  plan              Plan      @relation(fields: [planId], references: [id])
+  status            String    @default("TRIAL") // TRIAL | ACTIVE | CANCELLED | PAST_DUE
+  provider          String    @default("sandbox") // sandbox | stripe | razorpay
+  providerSubId     String?
+  periodStart       DateTime  @default(now())
+  periodEnd         DateTime
+  cancelAtPeriodEnd Boolean   @default(false)
+  createdAt         DateTime  @default(now())
+  invoices          Invoice[]
 }
 
 model Invoice {
@@ -114,7 +122,7 @@ model Invoice {
   amount         Float
   status         String       @default("PAID") // PAID | PENDING | REFUNDED
   description    String
-  providerRef    String?      // gateway order/payment reference (razorpay order id / paypal order id)
+  providerRef    String? // gateway order/payment reference (razorpay order id / paypal order id)
   createdAt      DateTime     @default(now())
 
   @@index([subscriptionId])
@@ -158,7 +166,9 @@ model YouTubeChannel {
   @@index([userId])
 }
 
-/** Real uploads scraped from the connected YouTube channel (real-time dashboard). */
+/**
+ * Real uploads scraped from the connected YouTube channel (real-time dashboard).
+ */
 model YouTubeVideo {
   id          String         @id @default(cuid())
   channelId   String
@@ -176,7 +186,9 @@ model YouTubeVideo {
   @@index([channelId, publishedAt])
 }
 
-/** Point-in-time channel stats for growth charts (captured on every sync). */
+/**
+ * Point-in-time channel stats for growth charts (captured on every sync).
+ */
 model ChannelStat {
   id          String         @id @default(cuid())
   channelId   String
@@ -189,7 +201,9 @@ model ChannelStat {
   @@index([channelId, capturedAt])
 }
 
-/** Instance-level settings (e.g. Google OAuth client credentials configured from the Admin UI). */
+/**
+ * Instance-level settings (e.g. Google OAuth client credentials configured from the Admin UI).
+ */
 model AppSetting {
   key   String @id
   value String
@@ -254,24 +268,24 @@ model ContentIdea {
 }
 
 model Script {
-  id            String   @id @default(cuid())
-  ideaId        String?
-  idea          ContentIdea? @relation(fields: [ideaId], references: [id], onDelete: SetNull)
-  userId        String
-  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  topic         String
-  language      String   @default("English")
-  tone          String   @default("educational")
-  duration      Int      @default(45)
-  version       Int      @default(1)
-  hook          String   @default("")
-  scenes        String   @default("[]") // JSON [{sceneNumber,narration,visualPrompt,caption}]
-  cta           String   @default("")
-  status        String   @default("DRAFT") // DRAFT | APPROVED
-  model         String?
-  warnings      String   @default("[]") // JSON string[] quality warnings
-  createdAt     DateTime @default(now())
-  updatedAt     DateTime @updatedAt
+  id        String       @id @default(cuid())
+  ideaId    String?
+  idea      ContentIdea? @relation(fields: [ideaId], references: [id], onDelete: SetNull)
+  userId    String
+  user      User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  topic     String
+  language  String       @default("English")
+  tone      String       @default("educational")
+  duration  Int          @default(45)
+  version   Int          @default(1)
+  hook      String       @default("")
+  scenes    String       @default("[]") // JSON [{sceneNumber,narration,visualPrompt,caption}]
+  cta       String       @default("")
+  status    String       @default("DRAFT") // DRAFT | APPROVED
+  model     String?
+  warnings  String       @default("[]") // JSON string[] quality warnings
+  createdAt DateTime     @default(now())
+  updatedAt DateTime     @updatedAt
 
   voiceovers Voiceover[]
   videos     Video[]
@@ -304,36 +318,36 @@ model VisualJob {
 }
 
 model Voiceover {
-  id        String   @id @default(cuid())
-  scriptId  String
-  script    Script   @relation(fields: [scriptId], references: [id], onDelete: Cascade)
-  provider  String   @default("zai-tts")
-  voiceId   String
-  speed     Float    @default(1.0)
-  audioUrl  String
-  duration  Float    @default(0)
-  cost      Float    @default(0)
-  status    String   @default("READY") // READY | FAILED
-  sceneAudio String  @default("[]") // JSON [{sceneNumber,url,duration}]
-  createdAt DateTime @default(now())
+  id         String   @id @default(cuid())
+  scriptId   String
+  script     Script   @relation(fields: [scriptId], references: [id], onDelete: Cascade)
+  provider   String   @default("zai-tts")
+  voiceId    String
+  speed      Float    @default(1.0)
+  audioUrl   String
+  duration   Float    @default(0)
+  cost       Float    @default(0)
+  status     String   @default("READY") // READY | FAILED
+  sceneAudio String   @default("[]") // JSON [{sceneNumber,url,duration}]
+  createdAt  DateTime @default(now())
 
   @@index([scriptId])
 }
 
 model MediaAsset {
-  id         String   @id @default(cuid())
-  userId     String
-  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  scriptId   String?
-  type       String   @default("image") // image | thumbnail
+  id          String   @id @default(cuid())
+  userId      String
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  scriptId    String?
+  type        String   @default("image") // image | thumbnail
   sceneNumber Int?
-  source     String   @default("generated") // generated | stock
-  provider   String   @default("zai-image")
-  assetUrl   String
-  prompt     String?
-  license    String   @default("AI generated — no attribution required")
-  metadata   String?
-  createdAt  DateTime @default(now())
+  source      String   @default("generated") // generated | stock
+  provider    String   @default("zai-image")
+  assetUrl    String
+  prompt      String?
+  license     String   @default("AI generated — no attribution required")
+  metadata    String?
+  createdAt   DateTime @default(now())
 
   @@index([userId, type])
 }
@@ -343,58 +357,60 @@ model MediaAsset {
 // ============================================================
 
 model Video {
-  id           String    @id @default(cuid())
-  userId       String
-  user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
-  channelId    String?
-  channel      YouTubeChannel? @relation(fields: [channelId], references: [id], onDelete: SetNull)
-  scriptId     String?
-  script       Script?   @relation(fields: [scriptId], references: [id], onDelete: SetNull)
-  title        String
-  description  String?
-  hashtags     String?
-  tags         String?
-  videoUrl     String?
-  thumbnailUrl String?
-  audioUrl     String? // final mixed audio (voiceover)
-  duration     Float     @default(0)
-  width        Int       @default(0)
-  height       Int       @default(0)
-  status       String    @default("DRAFT")
+  id             String          @id @default(cuid())
+  userId         String
+  user           User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  channelId      String?
+  channel        YouTubeChannel? @relation(fields: [channelId], references: [id], onDelete: SetNull)
+  scriptId       String?
+  script         Script?         @relation(fields: [scriptId], references: [id], onDelete: SetNull)
+  title          String
+  description    String?
+  hashtags       String?
+  tags           String?
+  videoUrl       String?
+  thumbnailUrl   String?
+  audioUrl       String? // final mixed audio (voiceover)
+  duration       Float           @default(0)
+  width          Int             @default(0)
+  height         Int             @default(0)
+  aspectRatio    String          @default("9:16") // 9:16 | 16:9 | 1:1 | 4:5
+  status         String          @default("DRAFT")
   // DRAFT | RENDERING | QUALITY_CHECK | PENDING_APPROVAL | APPROVED | SCHEDULED
   // PUBLISHED | FAILED | REJECTED | CANCELLED
-  progress     Int       @default(0)
-  statusMessage String?
-  watermarked  Boolean   @default(false)
-  scheduledAt  DateTime?
-  publishedAt  DateTime?
+  progress       Int             @default(0)
+  statusMessage  String?
+  watermarked    Boolean         @default(false)
+  scheduledAt    DateTime?
+  publishedAt    DateTime?
   youtubeVideoId String?
-  youtubeUrl   String?
-  error        String?
-  createdAt    DateTime  @default(now())
-  updatedAt    DateTime  @updatedAt
+  youtubeUrl     String?
+  error          String?
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
 
-  scenes        VideoScene[]
-  renderJobs    RenderJob[]
+  scenes         VideoScene[]
+  renderJobs     RenderJob[]
   publishingJobs PublishingJob[]
-  analytics     VideoAnalytics[]
+  analytics      VideoAnalytics[]
+  campaigns      MarketingCampaign[]
 
   @@index([userId, status])
 }
 
 model VideoScene {
-  id          String  @id @default(cuid())
-  videoId     String
-  video       Video   @relation(fields: [videoId], references: [id], onDelete: Cascade)
-  sceneNumber Int
-  narration   String
-  assetUrl    String?
-  audioUrl    String?
-  caption     String?
+  id           String  @id @default(cuid())
+  videoId      String
+  video        Video   @relation(fields: [videoId], references: [id], onDelete: Cascade)
+  sceneNumber  Int
+  narration    String
+  assetUrl     String?
+  audioUrl     String?
+  caption      String?
   // Flow-AI style motion direction for this scene (Veo image-to-video prompt)
   motionPrompt String?
-  startTime   Float   @default(0)
-  endTime     Float   @default(0)
+  startTime    Float   @default(0)
+  endTime      Float   @default(0)
 
   @@index([videoId])
 }
@@ -409,6 +425,18 @@ model RenderJob {
   worker      String?
   attempts    Int       @default(0)
   error       String?
+  // Motion mode chosen at render time:
+  //   "fast"      = cinematic zoom-pan only (renders in ~30-60s, no AI video)
+  //   "cinematic" = real AI video motion per scene (Flow/Veo quality, slow)
+  motionMode  String    @default("fast")
+  // Whether to burn captions (subtitles) into the rendered video.
+  captions    Boolean   @default(true)
+  // Visual style for scene images (cinematic | realistic | cartoon | 2d | 3d | anime)
+  style       String    @default("cinematic")
+  // User-selected video model id (from the Studio model selector). When set,
+  // the render job forces the matching engine + model for AI motion. Null = use
+  // the admin-configured motion chain (auto).
+  model       String?
   startedAt   DateTime?
   completedAt DateTime?
   createdAt   DateTime  @default(now())
@@ -417,23 +445,29 @@ model RenderJob {
 }
 
 model PublishingJob {
-  id             String    @id @default(cuid())
-  videoId        String
-  video          Video     @relation(fields: [videoId], references: [id], onDelete: Cascade)
-  channelId      String
-  channel        YouTubeChannel @relation(fields: [channelId], references: [id], onDelete: Cascade)
-  scheduledAt    DateTime?
-  uploadStatus   String    @default("PENDING")
+  id               String          @id @default(cuid())
+  videoId          String
+  video            Video           @relation(fields: [videoId], references: [id], onDelete: Cascade)
+  channelId        String?
+  channel          YouTubeChannel? @relation(fields: [channelId], references: [id], onDelete: Cascade)
+  // Platform: youtube | instagram | both (when both, publishes to connected YT + IG)
+  platform         String          @default("youtube")
+  scheduledAt      DateTime?
+  uploadStatus     String          @default("PENDING")
   // PENDING | UPLOADING | PROCESSING | DONE | FAILED | CANCELLED
-  youtubeVideoId String?
-  youtubeUrl     String?
-  error          String?
-  idempotencyKey String    @unique
-  attempts       Int       @default(0)
-  startedAt      DateTime?
-  completedAt    DateTime?
-  createdAt      DateTime  @default(now())
-  updatedAt      DateTime  @updatedAt
+  youtubeVideoId   String?
+  youtubeUrl       String?
+  instagramMediaId String?
+  instagramUrl     String?
+  // JSON {platform: {id, url}} results for facebook / linkedin / whatsapp publishes
+  platformResults  String    @default("{}")
+  error            String?
+  idempotencyKey   String          @unique
+  attempts         Int             @default(0)
+  startedAt        DateTime?
+  completedAt      DateTime?
+  createdAt        DateTime        @default(now())
+  updatedAt        DateTime        @updatedAt
 
   @@index([uploadStatus])
 }
@@ -472,16 +506,16 @@ model CreditLedger {
 }
 
 model UsageLog {
-  id           String   @id @default(cuid())
-  userId       String
-  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  provider     String // llm | tts | image | search | render | upload
-  operation    String // idea | script | metadata | voiceover | visual | render | publish | research
-  units        Float    @default(1)
-  estimatedCost Float   @default(0)
-  actualCost   Float    @default(0)
-  referenceId  String?
-  createdAt    DateTime @default(now())
+  id            String   @id @default(cuid())
+  userId        String
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  provider      String // llm | tts | image | search | render | upload
+  operation     String // idea | script | metadata | voiceover | visual | render | publish | research
+  units         Float    @default(1)
+  estimatedCost Float    @default(0)
+  actualCost    Float    @default(0)
+  referenceId   String?
+  createdAt     DateTime @default(now())
 
   @@index([userId])
 }
@@ -512,4 +546,216 @@ model AuditLog {
   createdAt    DateTime @default(now())
 
   @@index([userId])
+}
+
+// ============================================================
+// Instagram (Meta Graph API — Content Publishing API)
+// ============================================================
+
+model InstagramAccount {
+  id             String    @id @default(cuid())
+  userId         String
+  user           User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  igUserId       String // Instagram business account id from Meta
+  username       String
+  name           String?
+  profilePic     String?
+  followers      Int       @default(0)
+  mediaCount     Int       @default(0)
+  status         String    @default("CONNECTED") // CONNECTED | REVOKED | DISCONNECTED
+  encryptedToken String? // encrypted long-lived access token
+  tokenExpiresAt DateTime?
+  scopes         String?
+  mode           String    @default("sandbox") // sandbox | oauth
+  connectedAt    DateTime  @default(now())
+  lastSyncedAt   DateTime?
+  lastSyncError  String?
+
+  @@index([userId])
+}
+
+// ============================================================
+// AI Trigger Automation Workflows (n8n / Make-style node editor)
+// ============================================================
+
+model Workflow {
+  id            String    @id @default(cuid())
+  userId        String
+  user          User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name          String
+  description   String?
+  // JSON graph: { nodes: [{id,type,config,x,y}], edges: [{from,to}] }
+  // Node types: trigger.schedule | trigger.idea_generated | trigger.video_rendered
+  //   action.generate_script | action.generate_voice | action.generate_visuals
+  //   action.render_video | action.publish_youtube | action.publish_instagram
+  //   action.ai_decide (LLM picks the next action based on context)
+  graph         String    @default("{}") // JSON string
+  enabled       Boolean   @default(false)
+  lastRunAt     DateTime?
+  lastRunStatus String? // success | failed | running
+  lastRunError  String?
+  runCount      Int       @default(0)
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  runs WorkflowRun[]
+
+  @@index([userId])
+}
+
+model WorkflowRun {
+  id          String    @id @default(cuid())
+  workflowId  String
+  workflow    Workflow  @relation(fields: [workflowId], references: [id], onDelete: Cascade)
+  status      String    @default("RUNNING") // RUNNING | SUCCESS | FAILED
+  // JSON log: [{nodeId, nodeType, status, output, startedAt, completedAt}]
+  log         String    @default("[]")
+  error       String?
+  startedAt   DateTime  @default(now())
+  completedAt DateTime?
+
+  @@index([workflowId])
+}
+
+// ============================================================
+// Multi-platform social accounts (Facebook / LinkedIn / WhatsApp)
+// Mirror the InstagramAccount pattern (encrypted token at rest, sandbox|oauth mode).
+// ============================================================
+
+model FacebookAccount {
+  id             String    @id @default(cuid())
+  userId         String
+  user           User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  fbPageId       String // Facebook Page id — posting happens via the Page access token
+  pageName       String
+  category       String?
+  accessToken    String? // encrypted long-lived Page access token
+  tokenExpiresAt DateTime?
+  scopes         String?
+  status         String    @default("CONNECTED") // CONNECTED | REVOKED | DISCONNECTED
+  mode           String    @default("sandbox") // sandbox | oauth
+  connectedAt    DateTime  @default(now())
+  lastSyncedAt   DateTime?
+  lastSyncError  String?
+
+  @@index([userId])
+}
+
+model LinkedInAccount {
+  id             String    @id @default(cuid())
+  userId         String
+  user           User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  liPersonId     String // LinkedIn person URN / sub
+  name           String
+  headline       String?
+  accessToken    String? // encrypted OAuth2 access token
+  tokenExpiresAt DateTime?
+  scopes         String?
+  status         String    @default("CONNECTED")
+  mode           String    @default("sandbox") // sandbox | oauth
+  connectedAt    DateTime  @default(now())
+  lastSyncedAt   DateTime?
+  lastSyncError  String?
+
+  @@index([userId])
+}
+
+model WhatsAppAccount {
+  id              String    @id @default(cuid())
+  userId          String
+  user            User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  phoneNumberId   String // Meta Cloud API phone_number_id
+  wabaId          String? // WhatsApp Business Account id
+  displayName     String?
+  accessToken     String? // encrypted permanent system-user token
+  status          String    @default("CONNECTED")
+  mode            String    @default("sandbox") // sandbox | cloud
+  connectedAt     DateTime  @default(now())
+  lastSyncedAt    DateTime?
+  lastSyncError   String?
+
+  @@index([userId])
+}
+
+// ============================================================
+// Inbound social queries (DMs / comments / messages) + AI auto-reply
+// ============================================================
+
+model Conversation {
+  id            String    @id @default(cuid())
+  userId        String
+  user          User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  platform      String // youtube | instagram | facebook | linkedin | whatsapp
+  threadId      String // platform-side thread / comment-thread / message id
+  senderHandle  String?
+  senderName    String?
+  subject       String?
+  lastMessageAt DateTime  @default(now())
+  status        String    @default("OPEN") // OPEN | REPLIED | CLOSED
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  messages      InboundMessage[]
+
+  @@unique([platform, threadId])
+  @@index([userId, status])
+}
+
+model InboundMessage {
+  id             String   @id @default(cuid())
+  conversationId String
+  conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  direction      String // inbound | outbound
+  text           String
+  externalId     String? // platform message id
+  aiGenerated    Boolean  @default(false) // true if auto-replied by the AI assistant
+  sentAt         DateTime @default(now())
+  createdAt      DateTime @default(now())
+
+  @@index([conversationId])
+}
+
+// ============================================================
+// Marketing assistant — one brief → multi-platform campaign
+// ============================================================
+
+model MarketingCampaign {
+  id          String    @id @default(cuid())
+  userId      String
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title       String
+  brief       String // the single marketing brief (one-liner or paragraph)
+  platforms   String    @default("[]") // JSON ["youtube","instagram","facebook","linkedin","whatsapp"]
+  audience    String?
+  tone        String    @default("educational")
+  language    String    @default("English")
+  videoId     String? // optional ShortsPilot-rendered video attached to the campaign
+  video       Video?    @relation(fields: [videoId], references: [id], onDelete: SetNull)
+  status      String    @default("DRAFT") // DRAFT | GENERATING | READY | SCHEDULED | PUBLISHED | FAILED
+  scheduleAt  DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  posts       CampaignPost[]
+
+  @@index([userId, status])
+}
+
+model CampaignPost {
+  id          String    @id @default(cuid())
+  campaignId  String
+  campaign    MarketingCampaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  platform    String // youtube | instagram | facebook | linkedin | whatsapp
+  caption     String    @default("")
+  hashtags    String    @default("")
+  mediaUrl    String? // image/video URL to post
+  externalId  String? // platform post id after publishing
+  externalUrl String?
+  status      String    @default("PENDING") // PENDING | PUBLISHED | FAILED
+  scheduledAt DateTime?
+  publishedAt DateTime?
+  error       String?
+  createdAt   DateTime  @default(now())
+
+  @@index([campaignId])
 }

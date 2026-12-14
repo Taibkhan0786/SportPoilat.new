@@ -9,10 +9,22 @@ import {
   describeFfmpegFailure,
   ffmpegStatusError,
 } from "@/lib/pipeline/ffmpegCheck";
+import { ffmpegBin, ffprobeBin } from "@/lib/pipeline/ffmpeg-bin";
 
 export const OUT_W = 1080;
 export const OUT_H = 1920;
 export const FPS = 30;
+
+/** Aspect-ratio → output dimensions. Supports shorts (9:16/1:1/4:5) + long (16:9). */
+export function ratioDims(aspectRatio: string): { w: number; h: number } {
+  switch (aspectRatio) {
+    case "16:9": return { w: 1920, h: 1080 };
+    case "1:1":  return { w: 1080, h: 1080 };
+    case "4:5":  return { w: 1080, h: 1350 };
+    case "9:16":
+    default:     return { w: 1080, h: 1920 };
+  }
+}
 
 /** Crossfade length between scenes (seconds) — gives the Flow-style smooth blend. */
 const CROSSFADE_S = 0.3;
@@ -22,7 +34,26 @@ const CROSSFADE_S = 0.3;
  * Returns null when no known font exists — rendering then continues without
  * text overlays instead of failing the whole job.
  */
+/**
+ * Resolve a usable text font. BUNDLED fonts (in public/fonts/) are tried FIRST
+ * so captions always render correctly regardless of the host OS — no more
+ * "□□□" boxes for Hindi/Devanagari captions on systems missing the font.
+ * Falls back to common system fonts if the bundled file is somehow missing.
+ */
+function resolveBundledFont(name: string): string | null {
+  const p = path.join(process.cwd(), "public", "fonts", name);
+  try {
+    if (fsSync.existsSync(p)) return p;
+  } catch {
+    /* ignore */
+  }
+  return null;
+}
+
 function resolveSystemFont(): string | null {
+  // bundled first (always works, ships with the project)
+  const bundled = resolveBundledFont("NotoSans-Bold.ttf");
+  if (bundled) return bundled;
   const candidates =
     process.platform === "win32"
       ? [
@@ -57,10 +88,14 @@ const SYSTEM_FONT = resolveSystemFont();
 
 /**
  * Font for Hindi / Devanagari captions. Latin fonts (Arial, DejaVu) have no
- * Devanagari glyphs → captions render as empty boxes (□□□). Override with
- * CAPTION_FONT_DEVANAGARI=<path to .ttf> if your system uses another font.
+ * Devanagari glyphs → captions render as empty boxes (□□□). The BUNDLED
+ * Noto Sans Devanagari font (public/fonts/) is used first so Hindi captions
+ * always work on every OS. Falls back to system fonts if missing.
  */
 function resolveDevanagariFont(): string | null {
+  // bundled first (ships with the project — always works)
+  const bundled = resolveBundledFont("NotoSansDevanagari-Bold.ttf");
+  if (bundled) return bundled;
   const candidates = [
     process.env.CAPTION_FONT_DEVANAGARI ?? "",
     ...(process.platform === "win32"
@@ -109,10 +144,16 @@ export function run(
           const label = opts.label ?? cmd;
           // Spawn-level failure (not installed / not on PATH) has a string errno code.
           if (typeof err.code === "string") {
-            const what = cmd === "ffprobe" ? "ffprobe" : "FFmpeg";
+            const what = cmd === ffprobeBin() ? "ffprobe" : "FFmpeg";
+            const hint =
+              process.platform === "win32"
+                ? "Windows fix: winget install Gyan.FFmpeg, then CLOSE and REOPEN the terminal and restart the dev server."
+                : process.platform === "darwin"
+                  ? "macOS fix: run `brew install ffmpeg`, then restart the dev server."
+                  : "Linux fix: run `sudo apt install ffmpeg`, then restart the dev server.";
             console.error(`[ffmpeg] ${label}: spawn ${cmd} failed (${err.code})`);
             reject(new Error(
-              `Cannot render: ${what} is not installed or not on PATH. Windows fix: winget install Gyan.FFmpeg, then CLOSE and REOPEN the terminal and restart the dev server.`.slice(0, 380)
+              `Cannot render: ${what} is not installed or not on PATH. ${hint}`.slice(0, 380)
             ));
             return;
           }
@@ -178,7 +219,7 @@ async function sniffMediaType(file: string, kind: "image" | "audio" | "video"): 
 }
 
 export async function probeMedia(file: string) {
-  const { stdout } = await run("ffprobe", [
+  const { stdout } = await run(ffprobeBin(), [
     "-v", "error",
     "-print_format", "json",
     "-show_format", "-show_streams",
@@ -210,7 +251,7 @@ export async function videoDuration(file: string): Promise<number> {
 /** Detect unintentionally silent audio via RMS level (PRD §6.9 quality checks). */
 export async function detectSilence(file: string): Promise<{ silent: boolean; rmsDb: number }> {
   try {
-    const { stderr } = await run("ffmpeg", [
+    const { stderr } = await run(ffmpegBin(), [
       "-i", file, "-af", "astats=metadata=1:reset=0", "-f", "null", "-",
     ], 60000, { label: "audio silence check" });
     const m = stderr.match(/RMS level dB:\s*(-?[\d.]+)/);
@@ -270,21 +311,25 @@ export type RenderResult = {
 
 /**
  * Cinematic motion presets cycled per scene (Flow-style variety):
- * eased (cosine) zoom in/out with subtle directional drifts. The zoompan filter
- * clamps x/y into the valid window, so pans can never reveal black edges.
+ * MULTI-KEYFRAME eased motion — zoom + pan follow a smooth path across the
+ * whole clip so the result looks like a real camera move (video) rather than
+ * a static photo with a tiny zoom. 8 distinct variants add variety between
+ * scenes. The zoompan filter clamps x/y into the valid window, so pans never
+ * reveal black edges.
  */
-function kenBurnsChain(variant: number, frames: number): string[] {
+function kenBurnsChain(variant: number, frames: number, outW: number, outH: number): string[] {
   const N = Math.max(frames, 1);
-  // smooth 0→1 ease-in-out across the clip
+  // smooth 0→1 ease-in-out across the clip (cosine)
   const ease = `(0.5-0.5*cos(PI*on/${N}))`;
   const cx = "iw/2-(iw/zoom/2)";
   const cy = "ih/2-(ih/zoom/2)";
-  const panAmp = 0.5; // fraction of the available pan window actually used
-  const zoomAmp = 0.13;
+  // bigger amplitudes → more obvious, video-like motion
+  const panAmp = 0.7; // use 70% of the available pan window
+  const zoomAmp = 0.18; // 18% zoom range — clearly visible
   let z: string;
   let x: string;
   let y: string;
-  switch (variant % 4) {
+  switch (variant % 8) {
     case 1: // zoom OUT, centered (start tight, settle wide)
       z = `max(1.001,${(1 + zoomAmp).toFixed(3)}-${zoomAmp}*${ease})`;
       x = cx;
@@ -300,17 +345,38 @@ function kenBurnsChain(variant: number, frames: number): string[] {
       x = cx;
       y = `${cy}-(ih-ih/zoom)*${panAmp}*${ease}`;
       break;
-    default: // classic slow zoom IN, centered
+    case 4: // zoom IN + diagonal drift (right + down)
+      z = `1+${zoomAmp}*${ease}`;
+      x = `${cx}+(iw-iw/zoom)*${panAmp}*${ease}`;
+      y = `${cy}+(ih-ih/zoom)*${panAmp}*${ease}`;
+      break;
+    case 5: // zoom OUT + drift left
+      z = `max(1.001,${(1 + zoomAmp).toFixed(3)}-${zoomAmp}*${ease})`;
+      x = `${cx}-(iw-iw/zoom)*${panAmp}*${ease}`;
+      y = cy;
+      break;
+    case 6: // zoom IN + drift left
+      z = `1+${zoomAmp}*${ease}`;
+      x = `${cx}-(iw-iw/zoom)*${panAmp}*${ease}`;
+      y = cy;
+      break;
+    case 7: // zoom IN + drift down
+      z = `1+${zoomAmp}*${ease}`;
+      x = cx;
+      y = `${cy}+(ih-ih/zoom)*${panAmp}*${ease}`;
+      break;
+    default: // classic slow zoom IN, centered (push-in)
       z = `1+${zoomAmp}*${ease}`;
       x = cx;
       y = cy;
   }
   return [
-    `scale=${OUT_W}:${OUT_H}:force_original_aspect_ratio=increase`,
-    `crop=${OUT_W}:${OUT_H}`,
+    // upscale generously first so zoompan has pixels to work with (sharper)
+    `scale=${outW * 2}:${outH * 2}:force_original_aspect_ratio=increase`,
+    `crop=${outW * 2}:${outH * 2}`,
     // light cinematic grade (cheap, no extra pass)
-    `eq=contrast=1.05:saturation=1.07`,
-    `zoompan=z='${z}':x='${x}':y='${y}':d=1:s=${OUT_W}x${OUT_H}:fps=${FPS}`,
+    `eq=contrast=1.06:saturation=1.08`,
+    `zoompan=z='${z}':x='${x}':y='${y}':d=1:s=${outW}x${outH}:fps=${FPS}`,
   ];
 }
 
@@ -329,10 +395,23 @@ function kenBurnsChain(variant: number, frames: number): string[] {
  */
 export async function renderShort(
   scenes: SceneInput[],
-  opts: { watermark?: boolean; onProgress?: (p: number, stage: string) => Promise<void> | void } = {}
+  opts: {
+    /** Burn the ShortsPilot AI watermark into the output? */
+    watermark?: boolean;
+    /** Watermark label text (defaults to "ShortsPilot AI"). */
+    watermarkText?: string;
+    captions?: boolean;
+    aspectRatio?: string;
+    onProgress?: (p: number, stage: string) => Promise<void> | void;
+  } = {}
 ): Promise<RenderResult> {
-  const { watermark = false, onProgress } = opts;
+  const { watermark = false, watermarkText = "ShortsPilot AI", captions = true, aspectRatio = "9:16", onProgress } = opts;
   if (scenes.length === 0) throw new Error("No scenes to render");
+
+  // Resolve output dimensions from the aspect ratio (9:16, 16:9, 1:1, 4:5)
+  const dims = ratioDims(aspectRatio);
+  const outW = dims.w;
+  const outH = dims.h;
 
   // Preflight: fail fast with an actionable message when FFmpeg/ffprobe are
   // missing or the installed build cannot produce MP4s (libx264) or lacks
@@ -364,6 +443,19 @@ export async function renderShort(
       await fs.copyFile(DEVANAGARI_FONT, path.join(workDir, devFontFile));
     } catch {
       devFontFile = null;
+    }
+  }
+
+  // Stage the watermark text in a file (relative name, Windows-safe) — using
+  // `textfile=` instead of `text='...'` avoids filtergraph escaping issues with
+  // colons, single quotes and backslashes in custom watermark labels.
+  let watermarkFile: string | null = null;
+  if (watermark && fontFile && watermarkText.trim().length > 0) {
+    try {
+      watermarkFile = "wm.txt";
+      await fs.writeFile(path.join(workDir, watermarkFile), watermarkText.trim(), "utf8");
+    } catch {
+      watermarkFile = null;
     }
   }
   if (scenes.some((sc) => sc.caption && DEVANAGARI_RE.test(sc.caption)) && !devFontFile) {
@@ -415,7 +507,8 @@ export async function renderShort(
       let textFile: string | null = null;
       const isHindi = Boolean(scene.caption && DEVANAGARI_RE.test(scene.caption));
       const capFont = isHindi ? (devFontFile ?? fontFile) : fontFile;
-      const captionText = scene.caption && capFont ? wrapCaption(scene.caption) : "";
+      // only burn captions when the user wants them (captions option, default on)
+      const captionText = captions && scene.caption && capFont ? wrapCaption(scene.caption) : "";
       if (captionText) {
         textFile = `cap_${i}.txt`;
         await fs.writeFile(path.join(workDir, textFile), captionText, "utf8");
@@ -427,33 +520,39 @@ export async function renderShort(
           `drawtext=fontfile=${capFont}:textfile=${textFile}:fontsize=58:fontcolor=white:borderw=3:bordercolor=black@0.9:box=1:boxcolor=black@0.45:boxborderw=18:line_spacing=10:x=(w-text_w)/2:y=h*0.70`
         );
       }
-      if (watermark && fontFile) {
+      if (watermark && fontFile && watermarkFile) {
         overlays.push(
-          `drawtext=fontfile=${fontFile}:text='ShortsPilot AI':fontsize=34:fontcolor=white@0.55:borderw=2:bordercolor=black@0.4:x=w-text_w-40:y=120`
+          `drawtext=fontfile=${fontFile}:textfile=${watermarkFile}:fontsize=34:fontcolor=white@0.55:borderw=2:bordercolor=black@0.4:x=w-text_w-40:y=120`
         );
       }
 
-      // Optional Veo motion clip for this scene — real AI video movement.
+      // Optional AI motion clip for this scene — REAL cinematic video movement
+      // (Flow / Veo / CogVideoX style) instead of a static zoom on a photo.
       let usedMotionClip = false;
       if (scene.motionClip) {
         try {
           await fs.access(scene.motionClip);
           const clipDurVeo = await videoDuration(scene.motionClip);
           if (clipDurVeo > 0.5) {
-            // stretch to fill: mild slow-mo (≤2x) then hold the last frame
-            const factor = Math.min(2, Math.max(1, clipDur / clipDurVeo));
-            const tpad = Math.max(0.2, clipDur - clipDurVeo * factor + 0.25);
+            // Stretch the AI clip to fill the WHOLE scene with CONTINUOUS motion:
+            // gentle slow-mo (<=1.5x so the motion stays natural and cinematic)
+            // + seamless infinite loop of the source clip. This NEVER freezes on
+            // a single frame (which is what made earlier renders look like a
+            // "moving photo") — every second is real AI-generated video.
+            const factor = Math.min(1.5, Math.max(1, clipDur / clipDurVeo));
             const vf = [
               `fps=${FPS}`,
-              `scale=${OUT_W}:${OUT_H}:force_original_aspect_ratio=increase`,
-              `crop=${OUT_W}:${OUT_H}`,
+              `scale=${outW}:${outH}:force_original_aspect_ratio=increase`,
+              `crop=${outW}:${outH}`,
               `eq=contrast=1.04:saturation=1.06`,
               `setpts=PTS*${factor.toFixed(4)}`,
-              `tpad=stop_mode=clone:stop_duration=${tpad.toFixed(3)}`,
+              // micro safety pad so a rounding gap at the loop seam never shows black
+              `tpad=stop_mode=clone:stop_duration=0.12`,
               ...overlays,
             ];
             const args = [
               "-y",
+              "-stream_loop", "-1", // loop the AI motion clip infinitely → continuous motion
               "-i", scene.motionClip,
               "-i", aud,
               "-filter_complex", `[0:v]${vf.join(",")}[v]`,
@@ -462,7 +561,7 @@ export async function renderShort(
               "-af", "apad",
               "-t", clipDur.toFixed(3),
               "-c:v", "libx264",
-              "-preset", "veryfast",
+              "-preset", "ultrafast",
               "-crf", "21",
               "-pix_fmt", "yuv420p",
               "-r", String(FPS),
@@ -472,7 +571,7 @@ export async function renderShort(
               "-ac", "2",
               clipFile,
             ];
-            await run("ffmpeg", args, 240000, { cwd: workDir, label: `rendering scene ${i + 1} (Veo motion)` });
+            await run(ffmpegBin(), args, 240000, { cwd: workDir, label: `rendering scene ${i + 1} (AI motion)` });
             usedMotionClip = true;
           }
         } catch (e) {
@@ -483,7 +582,7 @@ export async function renderShort(
 
       if (!usedMotionClip) {
         const frames = Math.ceil(clipDur * FPS);
-        const vfChain = [...kenBurnsChain(i, frames), ...overlays];
+        const vfChain = [...kenBurnsChain(i, frames, outW, outH), ...overlays];
         const args = [
           "-y",
           "-loop", "1",
@@ -496,7 +595,7 @@ export async function renderShort(
           "-af", "apad",
           "-t", clipDur.toFixed(3),
           "-c:v", "libx264",
-          "-preset", "veryfast",
+          "-preset", "ultrafast",
           "-crf", "21",
           "-pix_fmt", "yuv420p",
           "-r", String(FPS),
@@ -507,7 +606,7 @@ export async function renderShort(
           "-shortest",
           clipFile,
         ];
-        await run("ffmpeg", args, 240000, { cwd: workDir, label: `rendering scene ${i + 1}` });
+        await run(ffmpegBin(), args, 240000, { cwd: workDir, label: `rendering scene ${i + 1}` });
       }
       clipFiles.push(clipFile);
       clipDurations.push(clipDur);
@@ -540,14 +639,14 @@ export async function renderShort(
           aPrev = aOut;
         }
         const outFile = path.join(workDir, "output.mp4");
-        await run("ffmpeg", [
+        await run(ffmpegBin(), [
           "-y",
           ...inputs,
           "-filter_complex", fc.join(";"),
           "-map", "[vout]",
           "-map", "[aout]",
           "-c:v", "libx264",
-          "-preset", "veryfast",
+          "-preset", "ultrafast",
           "-crf", "21",
           "-pix_fmt", "yuv420p",
           "-r", String(FPS),
@@ -579,7 +678,7 @@ export async function renderShort(
           clipFiles.map((f) => `file '${path.basename(f)}'`).join("\n"),
           "utf8"
         );
-        await run("ffmpeg", [
+        await run(ffmpegBin(), [
           "-y",
           "-f", "concat",
           "-safe", "0",
@@ -593,7 +692,7 @@ export async function renderShort(
     // thumbnail
     await onProgress?.(70, "Generating thumbnail");
     const thumbFile = path.join(workDir, "thumb.jpg");
-    await run("ffmpeg", [
+    await run(ffmpegBin(), [
       "-y",
       "-ss", "1",
       "-i", outFile,
@@ -610,8 +709,8 @@ export async function renderShort(
     const aStream = info.streams?.find((s) => s.codec_type === "audio");
     if (!vStream) throw new Error("Quality check failed: no video stream");
     if (!aStream) warnings.push("No audio stream detected");
-    const width = vStream.width || OUT_W;
-    const height = vStream.height || OUT_H;
+    const width = vStream.width || outW;
+    const height = vStream.height || outH;
     if (Math.abs(width / height - 9 / 16) > 0.02) warnings.push(`Aspect ratio is ${width}x${height}, expected 9:16`);
     const duration = parseFloat(info.format?.duration || "0");
     if (duration <= 0.5) warnings.push("Output duration looks too short");

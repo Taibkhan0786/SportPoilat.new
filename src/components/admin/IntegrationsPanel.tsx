@@ -15,6 +15,8 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Spinner } from "./common";
 import { VoiceProviderCard } from "./VoiceProviderCard";
+import { MotionEngineCard } from "./MotionEngineCard";
+import { OAuthConnectionsCard } from "./OAuthConnectionsCard";
 import { api, toastError, ApiError } from "@/components/spa/api";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
@@ -623,6 +625,10 @@ export function IntegrationsPanel() {
           </CardContent>
         </Card>
       )}
+
+      <MotionEngineCard />
+
+      <OAuthConnectionsCard />
 
       {/* Gemini MULTI-ACCOUNT POOL — combine quotas from many Google accounts */}
       <Card className="border-border/60">

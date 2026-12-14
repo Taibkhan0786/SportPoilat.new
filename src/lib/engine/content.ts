@@ -35,8 +35,12 @@ Rules:
 - Narration is spoken text only (no stage directions, no camera notes).
 - Each scene narration must be 1-3 sentences.
 - visualPrompt: describes ONE vertical (9:16) image to display during the scene. No text in image. Detailed art direction.
-- CHARACTER CONSISTENCY (critical): invent ONE specific recurring main character for the video (age, gender, ethnicity, hairstyle, hair color, outfit, one distinctive feature) and describe that character with the SAME exact wording at the start of every scene's visualPrompt (e.g. "A 28-year-old Indian woman with long black hair, wearing a mustard kurti and gold earrings, ..."). The character must look identical in every scene so the video feels like one continuous story.
-- motion: cinematic motion for the scene — what the character does + camera move (e.g. "she turns to camera and smiles, slow push-in"). Keep the character the active subject.
+
+VISUAL STYLE DEPENDS ON THE TONE (critical):
+- For "educational" / "commentary" tones: the visualPrompt MUST illustrate the ACTUAL CONTENT/CONCEPT of the scene. Use diagrams, historical scenes, scientific illustrations, maps, nature shots, objects, b-roll footage. DO NOT include any person, character, or talking head — no "a woman", "a man", "a boy", "a girl", "a person" in the visualPrompt. Example: for a scene about prehistoric oxygen, describe "a lush prehistoric jungle with giant ferns and dragonflies, volcanic atmosphere, cinematic wide shot" — NOT a person. The visual must show what the narration is explaining so the viewer SEES the concept, not a random human.
+- For "storytelling" / "entertainment" tones: invent ONE specific recurring main character for the whole video (age, gender, ethnicity, hairstyle, hair color, outfit, one distinctive feature) and describe that character with the SAME exact wording at the start of EVERY scene's visualPrompt. The character must look IDENTICAL in every scene so the video feels like one continuous professional story with one protagonist.
+
+- motion: cinematic motion for the scene — what happens + camera move (e.g. "slow push-in on the dinosaur", "camera pans across the ancient forest"). Vary motion per scene (push-in, pan, orbit, dolly) for visual variety.
 - caption: max 8 words, punchy on-screen text for the scene.
 - Never fabricate statistics, quotes, dates, or events. If a factual claim is uncertain, include it in "warnings".
 Respond ONLY with valid JSON.`;
@@ -178,11 +182,82 @@ ${sceneJsonContract()}`;
     { retries: 2, temperature: tunables.temperature, minTokens: Math.min(16384, opts.sceneCount * 180 + 400) }
   );
 
-  const scenes = normalizeScenes(result.scenes);
+  let scenes = normalizeScenes(result.scenes);
   if (scenes.length === 0) throw new Error("Script generation returned no scenes");
+
+  // Enforce character consistency ONLY for storytelling/entertainment tones.
+  // For educational/commentary, the visuals must illustrate the actual content
+  // (dinosaurs, diagrams, nature) — forcing a recurring person there produces
+  // a mismatched "random talking head" that has nothing to do with the topic.
+  if (opts.tone === "storytelling" || opts.tone === "entertainment") {
+    scenes = enforceCharacterConsistency(scenes);
+  } else {
+    // educational/commentary: strip any accidental person/character description
+    // the LLM may have added despite the instruction (defense-in-depth)
+    scenes = stripPeopleFromVisuals(scenes);
+  }
 
   const warnings = Array.isArray(result.warnings) ? result.warnings.map(String).slice(0, 5) : [];
   return { hook: String(result.hook || opts.topic).slice(0, 300), scenes, cta: String(result.cta || "").slice(0, 300), warnings };
+}
+
+/**
+ * Strip any person/character description from a scene's visualPrompt.
+ * Used for educational/commentary tones where the visual must show the CONCEPT
+ * (dinosaurs, diagrams, nature) — not a random talking head the LLM may have
+ * added despite the instruction. Removes leading "A young woman..." / "A man..."
+ * clauses so the scene setting remains.
+ */
+function stripPeopleFromVisuals(scenes: SceneSpec[]): SceneSpec[] {
+  // Match a leading character description clause (same pattern as the
+  // consistency enforcer) and remove it, keeping the rest of the visualPrompt.
+  const personLead = /^(?:A|An|The)\s+(?:young\s+|middle-aged\s+|old\s+)?(?:\d{1,3}(?:-year-old)?\s+)?(?:[A-Za-z]+\s+)?(?:man|woman|boy|girl|person|guy|lady|child|teenager|adult|narrator|scientist|researcher|teacher|student|doctor|farmer|worker|man's|woman's)[^.;]*(?:,[^.;]*)*\s*[.;,]\s*/i;
+  return scenes.map((s) => {
+    let vp = s.visualPrompt;
+    // remove the leading person clause (1-2 passes for "The same young woman..., she...")
+    for (let i = 0; i < 2; i++) {
+      const m = vp.match(personLead);
+      if (!m) break;
+      vp = vp.slice(m[0].length).trim();
+    }
+    // also remove a mid-sentence "the same woman" / "she" reference at the start
+    vp = vp.replace(/^(?:The same|She|He|They|Her|His)\s+[^,.;]*[;,]\s*/i, "");
+    return { ...s, visualPrompt: vp || s.visualPrompt };
+  });
+}
+
+/**
+ * Character consistency enforcer.
+ *
+ * Extracts the recurring main-character description from the first scene and
+ * injects the SAME exact wording at the start of every subsequent scene's
+ * visualPrompt. This is what makes the video look like ONE continuous
+ * professional story with ONE protagonist (like Flow AI / Gemini AI output)
+ * instead of a slideshow of unrelated people.
+ *
+ * Heuristic: the character description is the leading clause(s) of scene 1's
+ * visualPrompt up to the first setting/action sentence. We capture age, gender,
+ * ethnicity, hairstyle, hair color, outfit and distinctive features.
+ */
+function enforceCharacterConsistency(scenes: SceneSpec[]): SceneSpec[] {
+  if (scenes.length < 2) return scenes;
+  const first = scenes[0].visualPrompt;
+  // Match a leading character description: "A 28-year-old Indian woman with
+  // long black hair, wearing a mustard kurti and gold earrings," — capture up
+  // to the first period/semicolon that ends the person description.
+  const m = first.match(/^(A\s+(?:young\s+|middle-aged\s+|old\s+)?\d{1,3}(?:-year-old)?\s+(?:[A-Za-z]+\s+)?(?:man|woman|boy|girl|person|guy|lady|child)[^.;]*(?:,[^.;]*)*)\s*[.;,]/i);
+  if (!m) return scenes; // no detectable character lead → leave as-is
+  const characterDesc = m[1].trim().replace(/[,;]$/, "");
+  console.error(`[script] character sheet: "${characterDesc.slice(0, 80)}..." — injecting into ${scenes.length - 1} subsequent scene(s)`);
+
+  return scenes.map((s, i) => {
+    if (i === 0) return s;
+    // If the scene already starts with the same character words, don't double-inject
+    if (s.visualPrompt.toLowerCase().startsWith(characterDesc.toLowerCase().slice(0, 25))) return s;
+    // Otherwise prepend the canonical character description so every scene shows
+    // the identical person, then the scene-specific setting/action follows.
+    return { ...s, visualPrompt: `${characterDesc}, ${s.visualPrompt}` };
+  });
 }
 
 /** Long-video path: outline first, then parallel chunk expansion (fast + coherent). */
@@ -248,8 +323,16 @@ Respond with JSON only:
     })
   );
 
-  const scenes = chunkResults.flat().map((s, i) => ({ ...s, sceneNumber: i + 1 }));
-  if (scenes.length === 0) throw new Error("Long script generation failed — all chunks errored");
+  const rawScenes = chunkResults.flat().map((s, i) => ({ ...s, sceneNumber: i + 1 }));
+  if (rawScenes.length === 0) throw new Error("Long script generation failed — all chunks errored");
+
+  // Tone-dependent visual handling (same as the single-call path):
+  //  - storytelling/entertainment → enforce one consistent recurring character
+  //  - educational/commentary → strip any accidental person/character so the
+  //    visual shows the actual concept (dinosaurs, diagrams, nature)
+  const scenes = (opts.tone === "storytelling" || opts.tone === "entertainment")
+    ? enforceCharacterConsistency(rawScenes)
+    : stripPeopleFromVisuals(rawScenes);
 
   const missing = opts.sceneCount - scenes.length;
   const warnings: string[] = [];

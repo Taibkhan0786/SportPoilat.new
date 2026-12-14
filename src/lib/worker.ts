@@ -1,6 +1,8 @@
 import { db } from "@/lib/db";
 import { processRenderJob, processPublishingJob, syncAnalytics } from "@/lib/pipeline/jobs";
 import { runAutomationPipeline } from "@/lib/pipeline/automation";
+import { executeWorkflow, cronMatchesNow } from "@/lib/workflow/engine";
+import { publishCampaign } from "@/lib/marketing/publish";
 
 const globalForWorker = globalThis as unknown as {
   spWorkerStarted?: boolean;
@@ -54,6 +56,18 @@ async function tick() {
     if (tickCount % 15 === 0) {
       checkAutomationSchedule().catch((e) => console.error("[worker/automation]", e.message));
     }
+
+    // workflow scheduler every ~60s: check enabled workflows with a trigger.schedule
+    // node whose cron matches the current minute. (tick fires every 3s; 3 * 20 = 60s.)
+    if (tickCount % 20 === 0) {
+      checkWorkflowSchedules().catch((e) => console.error("[worker/workflows]", e.message));
+    }
+
+    // marketing campaign scheduler every ~60s: publish READY campaigns whose
+    // scheduleAt has passed (one-shot — status moves to PUBLISHED/FAILED).
+    if (tickCount % 20 === 0) {
+      checkScheduledCampaigns().catch((e) => console.error("[worker/campaigns]", e.message));
+    }
   } catch (e) {
     console.error("[worker]", e instanceof Error ? e.message : e);
   }
@@ -85,10 +99,70 @@ async function checkAutomationSchedule() {
   }
 }
 
+/**
+ * Workflow cron scheduler — runs every ~60s. For each enabled workflow, finds
+ * its `trigger.schedule` node(s), parses the cron expression's minute + hour
+ * fields, and if the current time matches AND the workflow hasn't already run
+ * this minute, kicks off `executeWorkflow`.
+ *
+ * The minute-level lastRunAt guard prevents duplicate runs when the worker
+ * tick happens to fire twice within the same matched minute.
+ */
+async function checkWorkflowSchedules() {
+  const workflows = await db.workflow.findMany({ where: { enabled: true } });
+  const now = new Date();
+  // 90s window — generous enough to never miss a minute even if the worker
+  // tick drifts by a few seconds, but tight enough to avoid double-runs.
+  const minWindowMs = 90 * 1000;
+
+  for (const wf of workflows) {
+    let graph: { nodes?: { type: string; config?: { cron?: string } }[] };
+    try {
+      graph = JSON.parse(wf.graph);
+    } catch {
+      continue;
+    }
+    const scheduleNodes = (graph.nodes ?? []).filter((n) => n.type === "trigger.schedule");
+    if (scheduleNodes.length === 0) continue;
+
+    const due = scheduleNodes.some((n) => {
+      const cron = n.config?.cron;
+      if (!cron) return false;
+      return cronMatchesNow(cron, now);
+    });
+    if (!due) continue;
+
+    // Skip if we already ran in the last 90s (same matched minute).
+    if (wf.lastRunAt && now.getTime() - wf.lastRunAt.getTime() < minWindowMs) continue;
+
+    console.log(`[worker/workflow] schedule due: "${wf.name}" (${wf.id})`);
+    executeWorkflow(wf.id, wf.userId, { schedule: true, cron: now.toISOString() }).catch((e) =>
+      console.error(`[worker/workflow] ${wf.id} failed:`, e instanceof Error ? e.message : e)
+    );
+  }
+}
+
+/**
+ * Scheduled marketing campaigns — every ~60s, find READY campaigns whose
+ * scheduleAt has passed and publish them across all selected platforms.
+ */
+async function checkScheduledCampaigns() {
+  const due = await db.marketingCampaign.findMany({
+    where: { status: "READY", scheduleAt: { lte: new Date() } },
+    take: 5,
+  });
+  for (const c of due) {
+    console.log(`[worker/campaigns] publishing scheduled campaign "${c.title}" (${c.id})`);
+    publishCampaign(c.id).catch((e) =>
+      console.error(`[worker/campaigns] ${c.id} failed:`, e instanceof Error ? e.message : e)
+    );
+  }
+}
+
 export function startWorker() {
   if (globalForWorker.spWorkerStarted) return;
   globalForWorker.spWorkerStarted = true;
-  console.log("[worker] ShortsPilot background worker started (render/publish/analytics/automation)");
+  console.log("[worker] ShortsPilot background worker started (render/publish/analytics/automation/workflows/campaigns)");
   const t = setInterval(tick, 3000);
   globalForWorker.spWorkerTimers = [t];
   // first tick after a short delay to let the app settle

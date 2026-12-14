@@ -11,8 +11,8 @@ import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import {
   Rocket, LayoutDashboard, Wand2, Lightbulb, FileText, Mic, ImageIcon, Film,
-  CalendarDays, Bot, Youtube, BarChart3, CreditCard, Gauge, Settings as SettingsIcon, ShieldCheck,
-  Bell, LogOut, Menu, CheckCheck, Sparkles, ChevronRight, AlertTriangle, CloudUpload, Clock3,
+  CalendarDays, Bot, Workflow as WorkflowIcon, Youtube, BarChart3, CreditCard, Gauge, Settings as SettingsIcon, ShieldCheck,
+  Bell, LogOut, Menu, CheckCheck, Sparkles, ChevronRight, AlertTriangle, CloudUpload, Clock3, Megaphone, MessageSquare,
 } from "lucide-react";
 import { Dashboard } from "./Dashboard";
 import { Studio } from "./Studio";
@@ -23,12 +23,15 @@ import { MediaLibrary } from "./MediaLibrary";
 import { VideoLibrary } from "./VideoLibrary";
 import { Calendar } from "./CalendarView";
 import { Automation } from "./Automation";
+import { Workflows } from "./Workflows";
 import { Channels } from "./Channels";
 import { Analytics } from "./Analytics";
 import { Billing } from "./Billing";
 import { UsageView } from "./UsageView";
 import { Settings } from "./Settings";
 import { Admin } from "./Admin";
+import { Marketing } from "./Marketing";
+import { Inbox } from "./Inbox";
 
 const NAV: { id: ViewId; label: string; icon: typeof LayoutDashboard; group: string; adminOnly?: boolean }[] = [
   { id: "dashboard", label: "Dashboard", icon: LayoutDashboard, group: "Overview" },
@@ -40,8 +43,11 @@ const NAV: { id: ViewId; label: string; icon: typeof LayoutDashboard; group: str
   { id: "videos", label: "Video Library", icon: Film, group: "Manage" },
   { id: "calendar", label: "Content Calendar", icon: CalendarDays, group: "Manage" },
   { id: "automation", label: "Automation", icon: Bot, group: "Manage" },
-  { id: "channels", label: "YouTube Channels", icon: Youtube, group: "Manage" },
+  { id: "workflows", label: "Workflows", icon: WorkflowIcon, group: "Manage" },
+  { id: "channels", label: "Channels", icon: Youtube, group: "Manage" },
+  { id: "inbox", label: "Inbox", icon: MessageSquare, group: "Manage" },
   { id: "analytics", label: "Analytics", icon: BarChart3, group: "Grow" },
+  { id: "marketing", label: "Marketing", icon: Megaphone, group: "Grow" },
   { id: "billing", label: "Billing", icon: CreditCard, group: "Grow" },
   { id: "usage", label: "Usage & Credits", icon: Gauge, group: "Grow" },
   { id: "settings", label: "Account Settings", icon: SettingsIcon, group: "Grow" },
@@ -304,8 +310,11 @@ export function Shell() {
             {view === "videos" && <VideoLibrary />}
             {view === "calendar" && <Calendar />}
             {view === "automation" && <Automation />}
+            {view === "workflows" && <Workflows />}
             {view === "channels" && <Channels />}
+            {view === "inbox" && <Inbox />}
             {view === "analytics" && <Analytics />}
+            {view === "marketing" && <Marketing />}
             {view === "billing" && <Billing />}
             {view === "usage" && <UsageView />}
             {view === "settings" && <Settings />}

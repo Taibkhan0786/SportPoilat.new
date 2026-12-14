@@ -11,56 +11,145 @@ const styleDirective = (style: string) =>
       ? "photorealistic, professional photography, natural lighting, shallow depth of field, ultra sharp focus, professional color grading, high resolution"
       : style === "minimalist"
         ? "minimalist flat design, clean composition, generous negative space"
-        : "cinematic lighting, dramatic composition, film still quality, photorealistic detail, shallow depth of field, professional color grading, ultra sharp, high detail";
+        : style === "2d"
+          ? "flat 2D animation style, bold clean vector illustration, vibrant cel-shaded colors, clean linework, professional motion-graphic look"
+          : style === "3d"
+            ? "high-quality 3D rendered CGI, Pixar-quality character modeling, soft global illumination, subsurface scattering skin, cinematic 3D animation still"
+            : style === "anime"
+              ? "anime style illustration, cel-shaded, expressive eyes, clean line art, vibrant colors, Japanese animation aesthetic"
+              : "cinematic film still, dramatic lighting with rim light and atmospheric haze, shallow depth of field, anamorphic lens flare, professional color grading, rich film grain, photorealistic detail, strong character presence with expressive face and body language, dynamic composition with depth and parallax-ready foreground, ultra sharp subject, high detail";
 
 /**
  * Generate one vertical image per scene from its visual prompt (PRD §6.8).
- * Scenes are generated with bounded concurrency (3) so a 5-scene script takes
- * ~1 image-generation instead of 5, keeping us far below gateway timeouts.
- * Per-scene failures are isolated: a failed scene is reported and retriable.
+ * TWO-PASS so EVERY scene gets its image:
+ *   Pass 1: bounded concurrency (4) — fast but stays under z-ai rate-limits so
+ *           the Pollinations fallback (which can 402 under bursts) is rarely hit.
+ *   Pass 2: every failed scene is retried SEQUENTIALLY (concurrency 1) with
+ *           fresh backoff — recovers almost all stragglers. The job only reports
+ *           a scene as failed when both passes fail.
  */
 export async function generateVisualsForScenes(opts: {
-  prompts: { sceneNumber: number; visualPrompt: string; caption?: string }[];
+  prompts: { sceneNumber: number; visualPrompt: string; narration?: string; caption?: string }[];
   style: string;
   concurrency?: number;
   onProgress?: (pct: number, stage: string, created: number, failed: number) => void;
 }): Promise<{ visuals: SceneVisual[]; failures: { sceneNumber: number; error: string }[] }> {
-  const { prompts, style, onProgress, concurrency = 3 } = opts;
+  const { prompts, style, onProgress, concurrency = 4 } = opts;
   const directive = styleDirective(style);
 
   const visuals: SceneVisual[] = [];
-  const failures: { sceneNumber: number; error: string }[] = [];
+  let failures: { sceneNumber: number; error: string }[] = [];
 
+  const done = (pctDone: number) => {
+    try {
+      onProgress?.(
+        Math.round((pctDone / prompts.length) * 100),
+        `Generating visual ${pctDone}/${prompts.length}`,
+        visuals.length,
+        prompts.length - pctDone < 0 ? 0 : pctDone - visuals.length
+      );
+    } catch {
+      /* ignore */
+    }
+  };
+
+  // FIX: fold the scene NARRATION (what the scene actually depicts) into the image
+  // prompt so visuals match the script. Previously only `visualPrompt` was used, so
+  // stills drifted from the narration/caption — the #1 reported visual/script mismatch.
+  // The motion pipeline (veo.ts buildMotionPrompt) already did this; now stills do too.
+  const buildPrompt = (p: { visualPrompt: string; narration?: string; caption?: string }) => {
+    const narration = p.narration?.trim();
+    const visual = p.visualPrompt?.trim();
+    const subject = narration
+      ? `Scene depicts: ${narration.slice(0, 300)}`
+      : visual
+        ? `Scene depicts: ${visual.slice(0, 300)}`
+        : "";
+    const direction = visual && narration ? ` Visual direction: ${visual.slice(0, 200)}.` : "";
+    const captionCtx = p.caption?.trim() ? ` Caption context: "${p.caption.trim().slice(0, 120)}".` : "";
+    return `${subject}${direction}${captionCtx} ${directive}, vertical 9:16 cinematic composition, no text in image, no watermarks.`;
+  };
+
+  const runScene = async (p: { sceneNumber: number; visualPrompt: string; narration?: string; caption?: string }) => {
+    const img = await generateImageFile(buildPrompt(p), { size: "768x1344", prefix: "scene", retries: 3 });
+    visuals.push({ sceneNumber: p.sceneNumber, url: img.url, prompt: buildPrompt(p), bytes: img.bytes });
+  };
+
+  // ---- PASS 1: fast concurrent generation ----
   const todo = prompts.filter((p) => p.visualPrompt);
-  for (const p of prompts.filter((p) => !p.visualPrompt)) {
-    failures.push({ sceneNumber: p.sceneNumber, error: "Missing visual prompt" });
-  }
+  failures.push(...prompts.filter((p) => !p.visualPrompt).map((p) => ({ sceneNumber: p.sceneNumber, error: "Missing visual prompt" })));
 
-  let done = 0;
+  let doneCount = 0;
   let cursor = 0;
   const workers = Array.from({ length: Math.min(concurrency, todo.length) }, async () => {
     while (cursor < todo.length) {
       const p = todo[cursor++];
-      const fullPrompt = `${p.visualPrompt}. ${directive}, vertical 9:16 composition, no text, no watermarks`;
       try {
-        const img = await generateImageFile(fullPrompt, { size: "768x1344", prefix: "scene" });
-        visuals.push({ sceneNumber: p.sceneNumber, url: img.url, prompt: fullPrompt, bytes: img.bytes });
+        await runScene(p);
       } catch (e) {
         failures.push({
           sceneNumber: p.sceneNumber,
           error: e instanceof Error ? e.message.slice(0, 200) : "Image generation failed",
         });
       }
-      done++;
-      // callback errors must never kill the generation workers
-      try {
-        onProgress?.(Math.round((done / prompts.length) * 100), `Generating visual ${done}/${prompts.length}`, visuals.length, failures.length);
-      } catch {
-        /* ignore */
-      }
+      doneCount++;
+      done(doneCount);
     }
   });
   await Promise.all(workers);
+
+  // ---- PASS 2: gentle sequential retry for every scene that failed ----
+  const missing = prompts.filter(
+    (p) => p.visualPrompt && !visuals.some((v) => v.sceneNumber === p.sceneNumber)
+  );
+  if (missing.length > 0) {
+    console.error(`[visuals] pass 2: retrying ${missing.length} failed scene(s) sequentially`);
+    for (const p of missing) {
+      await new Promise((r) => setTimeout(r, 1000)); // short cool down after the burst
+      try {
+        await runScene(p);
+        failures = failures.filter((f) => f.sceneNumber !== p.sceneNumber);
+        console.error(`[visuals] pass 2 recovered scene ${p.sceneNumber}`);
+      } catch (e) {
+        const msg = e instanceof Error ? e.message.slice(0, 160) : "Image generation failed";
+        failures = failures.filter((f) => f.sceneNumber !== p.sceneNumber);
+        failures.push({ sceneNumber: p.sceneNumber, error: msg });
+        console.error(`[visuals] pass 2 could not recover scene ${p.sceneNumber}: ${msg}`);
+      }
+      doneCount++;
+      done(doneCount);
+    }
+  }
+
+  // ---- PASS 3: final aggressive retry — every still-missing scene retried with
+  // a longer backoff and more attempts. This catches the last few stragglers
+  // that failed both passes (transient provider outages). Never leaves a scene
+  // without an image unless it has failed 5+ times across all passes.
+  const stillMissing = prompts.filter(
+    (p) => p.visualPrompt && !visuals.some((v) => v.sceneNumber === p.sceneNumber)
+  );
+  if (stillMissing.length > 0) {
+    console.error(`[visuals] pass 3: final retry for ${stillMissing.length} stubborn scene(s)`);
+    for (const p of stillMissing) {
+      let recovered = false;
+      for (let attempt = 1; attempt <= 3 && !recovered; attempt++) {
+        await new Promise((r) => setTimeout(r, 2000 * attempt)); // escalating backoff
+        try {
+          await runScene(p);
+          failures = failures.filter((f) => f.sceneNumber !== p.sceneNumber);
+          console.error(`[visuals] pass 3 recovered scene ${p.sceneNumber} on attempt ${attempt}`);
+          recovered = true;
+        } catch (e) {
+          const msg = e instanceof Error ? e.message.slice(0, 160) : "Image generation failed";
+          console.error(`[visuals] pass 3 scene ${p.sceneNumber} attempt ${attempt} failed: ${msg}`);
+          if (attempt === 3) {
+            failures = failures.filter((f) => f.sceneNumber !== p.sceneNumber);
+            failures.push({ sceneNumber: p.sceneNumber, error: msg });
+          }
+        }
+      }
+    }
+  }
 
   if (visuals.length === 0 && failures.length > 0) {
     throw new Error(`All scene visuals failed: ${failures[0].error}`);
@@ -87,6 +176,7 @@ export async function processVisualJob(jobId: string): Promise<void> {
   const allScenes = JSON.parse(job.script.scenes || "[]") as {
     sceneNumber: number;
     visualPrompt: string;
+    narration?: string;
     caption?: string;
   }[];
   const scoped = targets.length ? allScenes.filter((s) => targets.includes(s.sceneNumber)) : allScenes;
@@ -98,9 +188,9 @@ export async function processVisualJob(jobId: string): Promise<void> {
 
   try {
     const { visuals, failures } = await generateVisualsForScenes({
-      prompts: scoped.map((s) => ({ sceneNumber: s.sceneNumber, visualPrompt: s.visualPrompt, caption: s.caption })),
+      prompts: scoped.map((s) => ({ sceneNumber: s.sceneNumber, visualPrompt: s.visualPrompt, narration: s.narration, caption: s.caption })),
       style: job.style,
-      concurrency: 3,
+      concurrency: 4,
       onProgress: (pct, stage, created, failed) => {
         db.visualJob
           .update({ where: { id: job.id }, data: { progress: pct, stage, createdCount: created, failedCount: failed } })

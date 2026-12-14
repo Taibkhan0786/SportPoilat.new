@@ -5,7 +5,7 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
 import { useApp } from "./store";
 import { PLAN_FALLBACK } from "./landing-data";
-import { Rocket, Sparkles, Mic, ImageIcon, Film, CalendarClock, BarChart3, ShieldCheck, Check, Zap, Youtube, Clock, Layers } from "lucide-react";
+import { Rocket, Sparkles, Mic, ImageIcon, CalendarClock, BarChart3, ShieldCheck, Check, Zap, Youtube, Layers, Megaphone, MessageSquare, Share2, MessageCircle, Bot, Clapperboard } from "lucide-react";
 import Image from "next/image";
 import { useState, useEffect } from "react";
 import { api } from "./api";
@@ -33,6 +33,7 @@ export function Landing() {
           </div>
           <nav className="hidden items-center gap-6 text-sm text-muted-foreground md:flex" aria-label="Main">
             <a href="#features" className="transition-colors hover:text-foreground">Features</a>
+            <a href="#platforms" className="transition-colors hover:text-foreground">Platforms</a>
             <a href="#how" className="transition-colors hover:text-foreground">How it works</a>
             <a href="#pricing" className="transition-colors hover:text-foreground">Pricing</a>
           </nav>
@@ -50,16 +51,17 @@ export function Landing() {
           <div className="mx-auto grid max-w-6xl gap-10 px-4 py-16 sm:px-6 sm:py-24 lg:grid-cols-2 lg:items-center">
             <div>
               <Badge variant="outline" className="mb-5 gap-1.5 border-primary/40 bg-primary/10 text-primary">
-                <Sparkles className="h-3 w-3" /> AI-powered Shorts automation
+                <Sparkles className="h-3 w-3" /> AI marketing assistant · 5 platforms
               </Badge>
               <h1 className="text-4xl font-extrabold leading-tight tracking-tight sm:text-5xl">
-                Turn a topic into a finished{" "}
-                <span className="bg-gradient-to-r from-rose-500 to-violet-500 bg-clip-text text-transparent">YouTube Short</span>{" "}
+                One brief to every{" "}
+                <span className="bg-gradient-to-r from-rose-500 to-violet-500 bg-clip-text text-transparent">social platform</span>{" "}
                 — on autopilot.
               </h1>
               <p className="mt-5 max-w-xl text-base text-muted-foreground sm:text-lg">
-                ShortsPilot AI researches ideas, writes scripts, generates voiceovers and visuals, renders
-                vertical videos with captions, checks quality, and uploads to YouTube on your schedule.
+                Your full AI marketing assistant — research ideas, write scripts, generate cinematic
+                voiceovers &amp; visuals, render vertical videos with character motion, then publish &amp;
+                auto-engage across YouTube, Instagram, Facebook, LinkedIn &amp; WhatsApp from one dashboard.
               </p>
               <div className="mt-8 flex flex-wrap items-center gap-3">
                 <Button size="lg" className="gap-2" onClick={() => setAuthMode("register")}>
@@ -90,20 +92,23 @@ export function Landing() {
         <section id="features" className="border-t border-border/60 py-16 sm:py-20">
           <div className="mx-auto max-w-6xl px-4 sm:px-6">
             <div className="mx-auto mb-12 max-w-2xl text-center">
-              <h2 className="text-2xl font-bold sm:text-3xl">Everything between idea and upload</h2>
-              <p className="mt-3 text-muted-foreground">One platform for the entire short-form pipeline.</p>
+              <h2 className="text-2xl font-bold sm:text-3xl">A full marketing assistant, not just a video tool</h2>
+              <p className="mt-3 text-muted-foreground">From one brief to every platform — create, publish and reply on autopilot.</p>
             </div>
             <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
               {[
-                { icon: Sparkles, title: "AI idea engine", desc: "Trend-aware ideas with hooks and angles, grounded in web research with source tracking." },
-                { icon: Layers, title: "Structured scripts", desc: "Scene-level scripts with narration, visual prompts, captions and CTAs — fully editable." },
-                { icon: Mic, title: "AI voiceovers", desc: "7 voice personas with speed control. Preview, generate, and regenerate per scene." },
-                { icon: ImageIcon, title: "Scene visuals", desc: "Vertical AI-generated visuals per scene in cinematic, cartoon, realistic or minimal styles." },
-                { icon: Film, title: "Real MP4 rendering", desc: "1080×1920 H.264 with synced audio, caption overlays, zoom motion and quality checks." },
-                { icon: CalendarClock, title: "Scheduling & automation", desc: "Approval or fully automatic publishing on your days, times and timezone." },
-                { icon: BarChart3, title: "Analytics & optimizer", desc: "Track views, likes and watch time; get evidence-based AI recommendations." },
-                { icon: Youtube, title: "YouTube ready", desc: "Official API adapter for uploads with idempotency, retries and sandbox mode." },
-                { icon: ShieldCheck, title: "Secure multi-tenant SaaS", desc: "Isolated tenant data, encrypted tokens, audit logs and credit governance." },
+                { icon: Megaphone, title: "Marketing assistant", desc: "One brief → AI writes platform-tailored captions for YouTube, Instagram, Facebook, LinkedIn & WhatsApp, then publishes them in a single click." },
+                { icon: Sparkles, title: "AI idea engine", desc: "Trend-aware content ideas with hooks and angles, grounded in live web research with source tracking." },
+                { icon: Layers, title: "Scene-matched scripts", desc: "Scene-level scripts with narration, visual prompts, captions and CTAs — and visuals that follow the script, not drift from it." },
+                { icon: Mic, title: "AI voiceovers", desc: "7+ neural voice personas with speed control. Preview, generate and regenerate per scene." },
+                { icon: ImageIcon, title: "Script-accurate visuals", desc: "Vertical AI visuals generated from each scene's narration — cinematic, cartoon, realistic, 2D, 3D or anime." },
+                { icon: Clapperboard, title: "Cinematic video + motion", desc: "1080×1920 H.264 with synced audio, captions, eased Ken-Burns motion and optional Veo/CogVideoX character animation." },
+                { icon: Share2, title: "5-platform publishing", desc: "Push to YouTube, Instagram, Facebook, LinkedIn & WhatsApp — OAuth or sandbox, with idempotency, retries and scheduling." },
+                { icon: MessageSquare, title: "Inbound inbox + AI replies", desc: "DMs and comments from every platform land in one inbox. The AI drafts on-brand replies automatically." },
+                { icon: Bot, title: "Automation & workflows", desc: "Approval or fully automatic publishing on your days, times and timezone — plus n8n-style visual workflows." },
+                { icon: BarChart3, title: "Analytics & optimizer", desc: "Track views, likes, watch time and growth across channels; get evidence-based AI recommendations." },
+                { icon: CalendarClock, title: "Calendar & scheduling", desc: "Plan, schedule and queue content across platforms with a unified content calendar." },
+                { icon: ShieldCheck, title: "Secure multi-tenant SaaS", desc: "Isolated tenant data, AES-256-GCM encrypted tokens, audit logs, credit governance and RBAC." },
               ].map((f) => (
                 <Card key={f.title} className="border-border/60 bg-card/60 transition-colors hover:border-primary/30">
                   <CardContent className="p-5">
@@ -112,6 +117,35 @@ export function Landing() {
                     </div>
                     <h3 className="font-semibold">{f.title}</h3>
                     <p className="mt-1.5 text-sm text-muted-foreground">{f.desc}</p>
+                  </CardContent>
+                </Card>
+              ))}
+            </div>
+          </div>
+        </section>
+
+        {/* Platforms */}
+        <section id="platforms" className="border-t border-border/60 py-16 sm:py-20">
+          <div className="mx-auto max-w-6xl px-4 sm:px-6">
+            <div className="mx-auto mb-12 max-w-2xl text-center">
+              <h2 className="text-2xl font-bold sm:text-3xl">One dashboard, every platform</h2>
+              <p className="mt-3 text-muted-foreground">Connect once, publish and engage everywhere.</p>
+            </div>
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
+              {[
+                { icon: Youtube, name: "YouTube", desc: "OAuth uploads + live channel stats" },
+                { icon: MessageCircle, name: "Instagram", desc: "Reels via Content Publishing API" },
+                { icon: Share2, name: "Facebook", desc: "Page posts, photos & videos" },
+                { icon: MessageSquare, name: "LinkedIn", desc: "Professional feed posts" },
+                { icon: MessageCircle, name: "WhatsApp", desc: "Cloud API broadcasts + replies" },
+              ].map((p) => (
+                <Card key={p.name} className="border-border/60 bg-background">
+                  <CardContent className="p-5 text-center">
+                    <div className="mx-auto mb-3 flex h-10 w-10 items-center justify-center rounded-lg bg-primary/10 text-primary">
+                      <p.icon className="h-5 w-5" />
+                    </div>
+                    <h3 className="font-semibold">{p.name}</h3>
+                    <p className="mt-1 text-xs text-muted-foreground">{p.desc}</p>
                   </CardContent>
                 </Card>
               ))}
@@ -182,10 +216,10 @@ export function Landing() {
       <footer className="mt-auto border-t border-border/60 py-8">
         <div className="mx-auto flex max-w-6xl flex-col items-center justify-between gap-4 px-4 text-sm text-muted-foreground sm:flex-row sm:px-6">
           <div className="flex items-center gap-2">
-            <Rocket className="h-4 w-4 text-primary" /> ShortsPilot AI — secure, multi-tenant SaaS
+            <Rocket className="h-4 w-4 text-primary" /> ShortsPilot AI — full marketing assistant
           </div>
           <div className="flex items-center gap-5">
-            <span className="inline-flex items-center gap-1.5"><Clock className="h-3.5 w-3.5" /> Sandboxed YouTube adapter active</span>
+            <span className="inline-flex items-center gap-1.5"><Share2 className="h-3.5 w-3.5" /> YouTube · Instagram · Facebook · LinkedIn · WhatsApp</span>
             <a href="#features" className="hover:text-foreground">Features</a>
             <a href="#pricing" className="hover:text-foreground">Pricing</a>
           </div>

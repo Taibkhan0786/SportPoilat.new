@@ -47,21 +47,193 @@ export async function getGeminiKey(): Promise<string | null> {
 }
 
 /** ElevenLabs API key (optional, best-quality voices).
- * Configured via /admin -> API & Integrations (encrypted in the DB).
- * Bootstrap fallback: the ELEVENLABS_API_KEY .env variable is used when no
- * admin key is saved yet, so a fresh install works out of the box. */
+ * Configured exclusively via /admin -> API & Integrations (encrypted in the DB).
+ * No .env fallback — the admin panel is the single source of truth. */
 export async function getElevenLabsKey(): Promise<string | null> {
-  const fromDb = await cached("elevenlabs_api_key", true);
-  if (fromDb) return fromDb;
-  const env = process.env.ELEVENLABS_API_KEY?.trim();
-  return env ? env : null;
+  return cached("elevenlabs_api_key", true);
 }
 
 /** Where the ElevenLabs key comes from — used by the admin status endpoint. */
-export async function getElevenLabsKeySource(): Promise<"db" | "env" | null> {
+export async function getElevenLabsKeySource(): Promise<"db" | null> {
   const fromDb = await cached("elevenlabs_api_key", true);
-  if (fromDb) return "db";
-  return process.env.ELEVENLABS_API_KEY?.trim() ? "env" : null;
+  return fromDb ? "db" : null;
+}
+
+/* ------------------------------------------------------------------ */
+/*  AI motion engines (z-ai CogVideoX / fal.ai / Google Veo)           */
+/* ------------------------------------------------------------------ */
+
+/** fal.ai API key (paid Kling/Veo3/Hailuo via one key) — admin panel only (encrypted in the DB). */
+export async function getFalKey(): Promise<string | null> {
+  return cached("fal_api_key", true);
+}
+
+/** fal.ai model id (e.g. fal-ai/kling-video/v2.1/standard/image-to-video). */
+export async function getFalModel(): Promise<string | null> {
+  return cached("fal_model", false);
+}
+
+/* ------------------------------------------------------------------ */
+/*  Replicate API (Stable Video Diffusion / LTX Video / CogVideoX)     */
+/* ------------------------------------------------------------------ */
+
+/** Replicate API token (paid: https://replicate.com/account/api-tokens) — admin panel only (encrypted in the DB). */
+export async function getReplicateKey(): Promise<string | null> {
+  return cached("replicate_api_key", true);
+}
+
+/** Where the Replicate key comes from — used by the admin status endpoint. */
+export async function getReplicateKeySource(): Promise<"db" | null> {
+  const fromDb = await cached("replicate_api_key", true);
+  return fromDb ? "db" : null;
+}
+
+/** Replicate model id (e.g. stability-ai/stable-video-diffusion). */
+export async function getReplicateModel(): Promise<string | null> {
+  return cached("replicate_model", false);
+}
+
+/* ------------------------------------------------------------------ */
+/*  Instagram (Meta Graph API) — admin-configured OAuth credentials   */
+/* ------------------------------------------------------------------ */
+
+/** Instagram App ID (from Meta Developers dashboard) — admin panel only (encrypted in the DB). */
+export async function getInstagramAppId(): Promise<string | null> {
+  return cached("instagram_app_id", true);
+}
+
+/** Instagram App Secret — admin panel only (encrypted in the DB). */
+export async function getInstagramAppSecret(): Promise<string | null> {
+  return cached("instagram_app_secret", true);
+}
+
+/** Instagram OAuth redirect URI — admin panel only. */
+export async function getInstagramRedirectUri(): Promise<string | null> {
+  return cached("instagram_redirect_uri", false);
+}
+
+/** Instagram Graph API version (default v22.0) — admin panel only. */
+export async function getInstagramApiVersion(): Promise<string> {
+  const fromDb = await cached("instagram_graph_api_version", false);
+  return fromDb || "v22.0";
+}
+
+/** True when Instagram OAuth is fully configured (admin panel). */
+export async function isInstagramConfigured(): Promise<boolean> {
+  const [id, secret, redirect] = await Promise.all([
+    getInstagramAppId(),
+    getInstagramAppSecret(),
+    getInstagramRedirectUri(),
+  ]);
+  return Boolean(id && secret && redirect);
+}
+
+/** Where the Instagram config comes from — used by the admin status endpoint. */
+export async function getInstagramConfigSource(): Promise<"db" | null> {
+  const fromDb = await cached("instagram_app_id", true);
+  return fromDb ? "db" : null;
+}
+
+/* ------------------------------------------------------------------ */
+/*  YouTube (Google OAuth2) — admin-configured OAuth credentials      */
+/* ------------------------------------------------------------------ */
+
+/** YouTube OAuth Client ID — admin panel only (encrypted in the DB).
+ *  Also falls back to the existing `google_client_id` setting used by the
+ *  YouTube integration so a single config works everywhere. */
+export async function getYoutubeClientId(): Promise<string | null> {
+  const fromDb = await cached("youtube_client_id", true);
+  if (fromDb) return fromDb;
+  // existing YouTube integration stores under google_client_id
+  return cached("google_client_id", false);
+}
+
+/** YouTube OAuth Client Secret — admin panel only (encrypted in the DB).
+ *  Also falls back to the existing `google_client_secret` setting. */
+export async function getYoutubeClientSecret(): Promise<string | null> {
+  const fromDb = await cached("youtube_client_secret", true);
+  if (fromDb) return fromDb;
+  return cached("google_client_secret", true);
+}
+
+/** YouTube OAuth redirect URI — admin panel only. */
+export async function getYoutubeRedirectUri(): Promise<string | null> {
+  return cached("youtube_redirect_uri", false);
+}
+
+/** True when YouTube OAuth is fully configured (admin panel). */
+export async function isYoutubeConfigured(): Promise<boolean> {
+  const [id, secret, redirect] = await Promise.all([
+    getYoutubeClientId(),
+    getYoutubeClientSecret(),
+    getYoutubeRedirectUri(),
+  ]);
+  return Boolean(id && secret && redirect);
+}
+
+/* ------------------------------------------------------------------ */
+/*  Facebook (Meta Graph API — Pages)                                  */
+/* ------------------------------------------------------------------ */
+
+export async function getFacebookAppId(): Promise<string | null> {
+  return cached("facebook_app_id", true);
+}
+export async function getFacebookAppSecret(): Promise<string | null> {
+  return cached("facebook_app_secret", true);
+}
+export async function getFacebookRedirectUri(): Promise<string | null> {
+  return cached("facebook_redirect_uri", false);
+}
+export async function getFacebookApiVersion(): Promise<string> {
+  return (await cached("facebook_graph_api_version", false)) || "v22.0";
+}
+export async function isFacebookConfigured(): Promise<boolean> {
+  const [id, secret, redirect] = await Promise.all([
+    getFacebookAppId(),
+    getFacebookAppSecret(),
+    getFacebookRedirectUri(),
+  ]);
+  return Boolean(id && secret && redirect);
+}
+
+/* ------------------------------------------------------------------ */
+/*  LinkedIn (OAuth2 + Posts API)                                      */
+/* ------------------------------------------------------------------ */
+
+export async function getLinkedInClientId(): Promise<string | null> {
+  return cached("linkedin_client_id", true);
+}
+export async function getLinkedInClientSecret(): Promise<string | null> {
+  return cached("linkedin_client_secret", true);
+}
+export async function getLinkedInRedirectUri(): Promise<string | null> {
+  return cached("linkedin_redirect_uri", false);
+}
+export async function isLinkedInConfigured(): Promise<boolean> {
+  const [id, secret, redirect] = await Promise.all([
+    getLinkedInClientId(),
+    getLinkedInClientSecret(),
+    getLinkedInRedirectUri(),
+  ]);
+  return Boolean(id && secret && redirect);
+}
+
+/* ------------------------------------------------------------------ */
+/*  WhatsApp (Meta Cloud API — phone_number_id + permanent token)      */
+/* ------------------------------------------------------------------ */
+
+export async function getWhatsAppPhoneNumberId(): Promise<string | null> {
+  return cached("whatsapp_phone_number_id", false);
+}
+export async function getWhatsAppToken(): Promise<string | null> {
+  return cached("whatsapp_access_token", true);
+}
+export async function getWhatsAppWabaId(): Promise<string | null> {
+  return cached("whatsapp_waba_id", false);
+}
+export async function isWhatsAppConfigured(): Promise<boolean> {
+  const [phoneId, token] = await Promise.all([getWhatsAppPhoneNumberId(), getWhatsAppToken()]);
+  return Boolean(phoneId && token);
 }
 
 /* ------------------------------------------------------------------ */
