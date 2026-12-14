@@ -3,6 +3,7 @@ import { db } from "@/lib/db";
 import { requireUser, HttpError } from "@/lib/auth";
 import { handler, ok, parseBody, safeJsonParse } from "@/lib/api";
 import { audit, notify } from "@/lib/notify";
+import { publishVideoToAllPlatforms } from "@/lib/pipeline/publish-all";
 import { z } from "zod";
 
 async function loadOwned(userId: string, id: string) {
@@ -62,7 +63,20 @@ export const PATCH = handler(async (req: NextRequest, ctx) => {
   const video = await db.video.update({ where: { id }, data });
   await audit(user, `video.${body.status?.toLowerCase() || "edit"}`, "video", id);
   if (body.status === "APPROVED") {
-    await notify(user.id, "info", `Approved: ${video.title}`, "Video approved. You can now upload or schedule it.", undefined, `videos:${video.id}`);
+    // Approve & Publish to ALL connected platforms (FB + Instagram + LinkedIn +
+    // YouTube). Fire-and-forget — the user gets a per-platform summary notification
+    // when it finishes; the response returns immediately so the UI stays responsive.
+    publishVideoToAllPlatforms(user.id, video.id).catch((e) =>
+      console.error("[publish-all]", e instanceof Error ? e.message : e),
+    );
+    await notify(
+      user.id,
+      "info",
+      `Approved: ${video.title}`,
+      "Publishing to all connected platforms (Facebook, Instagram, LinkedIn, YouTube). You'll get a summary notification shortly.",
+      undefined,
+      `videos:${video.id}`,
+    );
   }
   return ok({ video });
 });
