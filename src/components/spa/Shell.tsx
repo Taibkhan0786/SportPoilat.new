@@ -32,6 +32,7 @@ import { Settings } from "./Settings";
 import { Admin } from "./Admin";
 import { Marketing } from "./Marketing";
 import { Inbox } from "./Inbox";
+import { ThemeToggle } from "@/components/theme-toggle";
 
 const NAV: { id: ViewId; label: string; icon: typeof LayoutDashboard; group: string; adminOnly?: boolean }[] = [
   { id: "dashboard", label: "Dashboard", icon: LayoutDashboard, group: "Overview" },
@@ -270,6 +271,8 @@ export function Shell() {
                 </div>
               </DropdownMenuContent>
             </DropdownMenu>
+
+            <ThemeToggle />
 
             <DropdownMenu>
               <DropdownMenuTrigger asChild>

@@ -1,0 +1,19 @@
+{
+  "appId": "ai.shortspilot.app",
+  "appName": "ShortsPilot AI",
+  "webDir": "public",
+  "server": {
+    "url": "https://your-render-app.onrender.com",
+    "cleartext": true
+  },
+  "android": { "allowMixedContent": true },
+  "ios": { "contentInset": "always" },
+  "plugins": {
+    "SplashScreen": {
+      "launchShowDuration": 1200,
+      "backgroundColor": "#0f0f12",
+      "showSpinner": false
+    },
+    "StatusBar": { "style": "DARK", "backgroundColor": "#0f0f12" }
+  }
+}

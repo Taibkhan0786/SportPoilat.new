@@ -1,7 +1,9 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
 import { Toaster } from "sonner";
+import { ThemeProvider } from "@/components/theme-provider";
+import { PWARegister } from "@/components/pwa-register";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -14,12 +16,27 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "ShortsPilot AI — Automate Your YouTube Shorts",
+  title: "ShortsPilot AI — Full Marketing Assistant",
   description:
-    "AI-powered SaaS that turns a topic into a finished, quality-checked YouTube Short: research, scripts, voiceovers, visuals, rendering, scheduling and publishing.",
-  keywords: ["YouTube Shorts", "AI video", "faceless channel", "automation", "ShortsPilot"],
+    "AI marketing assistant that turns one brief into platform-tailored content across YouTube, Instagram, Facebook, LinkedIn & WhatsApp — research, scripts, cinematic video, publishing and auto-reply on autopilot.",
+  keywords: ["AI marketing", "YouTube Shorts", "Instagram", "Facebook", "LinkedIn", "WhatsApp", "AI video", "automation", "ShortsPilot"],
   authors: [{ name: "ShortsPilot AI" }],
-  icons: { icon: "/logo.svg" },
+  manifest: "/manifest.json",
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: "default",
+    title: "ShortsPilot AI",
+  },
+  icons: {
+    icon: [{ url: "/logo.svg", type: "image/svg+xml" }, { url: "/icons/favicon-32.png", sizes: "32x32", type: "image/png" }],
+    apple: [{ url: "/icons/apple-touch-icon.png", sizes: "180x180" }],
+  },
+};
+
+export const viewport: Viewport = {
+  themeColor: "#0f0f12",
+  width: "device-width",
+  initialScale: 1,
 };
 
 export default function RootLayout({
@@ -28,12 +45,15 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" className="dark" suppressHydrationWarning>
+    <html lang="en" suppressHydrationWarning>
       <body
         className={`${geistSans.variable} ${geistMono.variable} antialiased bg-background text-foreground`}
       >
-        {children}
-        <Toaster position="top-right" richColors closeButton />
+        <ThemeProvider attribute="class" defaultTheme="dark" enableSystem disableTransitionOnChange>
+          {children}
+          <Toaster position="top-right" richColors closeButton />
+        </ThemeProvider>
+        <PWARegister />
       </body>
     </html>
   );
