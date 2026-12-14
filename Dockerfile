@@ -16,7 +16,17 @@ COPY package.json package-lock.json .npmrc ./
 RUN npm ci --ignore-scripts --no-audit --no-fund
 
 COPY . .
-RUN npx prisma generate && npm run build
+# Generate the Prisma client from the schema. Uses the local v6 binary directly
+# instead of `npx`, which can resolve to Prisma 8 and fail with
+# "generate is a Prisma 7 command and is not available in Prisma 8".
+# Split from the Next build so a failure isolates to one cached layer.
+RUN node_modules/.bin/prisma generate
+
+# Standalone Next.js build. NODE_OPTIONS raises the V8 heap so the build does
+# not OOM in memory-constrained Docker build environments (the standalone trace
+# + ~80 routes can need ~3 GB; without this `next build` exits 1 in Docker
+# while succeeding on a roomier dev machine).
+RUN NODE_OPTIONS=--max-old-space-size=4096 NEXT_TELEMETRY_DISABLED=1 npm run build
 
 ENV NODE_ENV=production \
     HOSTNAME=0.0.0.0 \

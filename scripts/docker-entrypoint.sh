@@ -15,10 +15,10 @@ if [ -z "$PUBLIC_BASE_URL" ] && [ -n "$RENDER_EXTERNAL_URL" ]; then
 fi
 
 echo "[entrypoint] creating/updating database schema…"
-npx prisma db push --skip-generate
+node_modules/.bin/prisma db push --skip-generate
 
 echo "[entrypoint] seeding plans + admin account (idempotent)…"
-npx tsx prisma/seed.ts
+node_modules/.bin/tsx prisma/seed.ts
 
 echo "[entrypoint] starting ShortsPilot AI on port ${PORT:-3000}"
 exec node .next/standalone/server.js
