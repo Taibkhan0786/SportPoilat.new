@@ -327,6 +327,7 @@ async function handleGenerateVisuals(
   const { visuals } = await generateVisualsForScenes({
     prompts: scenes.map((s) => ({ sceneNumber: s.sceneNumber, visualPrompt: s.visualPrompt, narration: s.narration, caption: s.caption })),
     style,
+    topic: ctx.script.hook,
   });
   await logUsage(userId, "image", "visual", { units: visuals.length, estimatedCost: credits });
 

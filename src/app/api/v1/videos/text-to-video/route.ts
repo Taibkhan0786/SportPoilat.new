@@ -185,7 +185,7 @@ Respond with JSON only:
   }));
   let visuals: { sceneNumber: number; url: string; prompt: string; bytes: number }[] = [];
   try {
-    const res = await generateVisualsForScenes({ prompts: visualPrompts, style, concurrency: 4 });
+    const res = await generateVisualsForScenes({ prompts: visualPrompts, style, concurrency: 4, topic });
     visuals = res.visuals;
     for (const v of visuals) {
       await db.mediaAsset.create({

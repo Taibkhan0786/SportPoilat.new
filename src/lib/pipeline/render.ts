@@ -2,6 +2,7 @@ import { execFile } from "child_process";
 import path from "path";
 import fs from "fs/promises";
 import fsSync from "fs";
+import os from "os";
 import { uploadPath, urlToAbs } from "@/lib/storage";
 import { DEVANAGARI_RE } from "@/lib/ai/lang";
 import {
@@ -465,9 +466,31 @@ export async function renderShort(
   }
 
   try {
-    const clipFiles: string[] = [];
-    const clipDurations: number[] = [];
+    const clipFiles: string[] = new Array(scenes.length).fill("");
+    const clipDurations: number[] = new Array(scenes.length).fill(0);
+
+    // ── Per-scene clip render: now PARALLEL (bounded concurrency) instead of ──
+    // sequential. Rendering scenes one-at-a-time was the #1 render-speed
+    // bottleneck on Render (a 6-scene video spent 90s+ just on clips). ffmpeg is
+    // CPU-bound per clip but `libx264 -preset ultrafast` leaves cores idle on a
+    // 2+ vCPU instance, so running up to RENDER_CONCURRENCY clips at once
+    // roughly cuts scene-render time by that factor. Clips are independent
+    // (each reads its own image+audio, writes its own scene_N.mp4 in workDir),
+    // so parallelizing is safe — the crossfade assembly below still happens
+    // after all clips finish, in scene order (clipFiles is indexed by scene).
+    const RENDER_CONCURRENCY = Math.max(1, Math.min(4, Number(process.env.RENDER_CONCURRENCY) || Math.min(2, (os.cpus().length || 1))));
+
+    // Stage all caption text files first (cheap, avoids races on shared workDir).
     for (let i = 0; i < scenes.length; i++) {
+      const scene = scenes[i];
+      const captionText = captions && scene.caption && fontFile ? wrapCaption(scene.caption) : "";
+      if (captionText) {
+        await fs.writeFile(path.join(workDir, `cap_${i}.txt`), captionText, "utf8");
+      }
+    }
+
+    let scenesDone = 0;
+    const renderOneScene = async (i: number) => {
       const scene = scenes[i];
       const img = urlToAbs(scene.assetUrl);
       const aud = urlToAbs(scene.audioUrl);
@@ -503,16 +526,12 @@ export async function renderShort(
       const clipDur = audioDur + 0.35; // small breathing pad between scenes
       const clipFile = path.join(workDir, `scene_${i}.mp4`);
 
-      // caption text file for safe escaping (staged in workDir, relative name)
+      // caption text file (already staged above)
       let textFile: string | null = null;
       const isHindi = Boolean(scene.caption && DEVANAGARI_RE.test(scene.caption));
       const capFont = isHindi ? (devFontFile ?? fontFile) : fontFile;
-      // only burn captions when the user wants them (captions option, default on)
       const captionText = captions && scene.caption && capFont ? wrapCaption(scene.caption) : "";
-      if (captionText) {
-        textFile = `cap_${i}.txt`;
-        await fs.writeFile(path.join(workDir, textFile), captionText, "utf8");
-      }
+      if (captionText) textFile = `cap_${i}.txt`;
 
       const overlays: string[] = [];
       if (textFile && capFont) {
@@ -561,12 +580,12 @@ export async function renderShort(
               "-af", "apad",
               "-t", clipDur.toFixed(3),
               "-c:v", "libx264",
-              "-preset", "ultrafast",
-              "-crf", "21",
+              "-preset", "veryfast",
+              "-crf", "23",
               "-pix_fmt", "yuv420p",
               "-r", String(FPS),
               "-c:a", "aac",
-              "-b:a", "160k",
+              "-b:a", "128k",
               "-ar", "44100",
               "-ac", "2",
               clipFile,
@@ -595,12 +614,12 @@ export async function renderShort(
           "-af", "apad",
           "-t", clipDur.toFixed(3),
           "-c:v", "libx264",
-          "-preset", "ultrafast",
-          "-crf", "21",
+          "-preset", "veryfast",
+          "-crf", "23",
           "-pix_fmt", "yuv420p",
           "-r", String(FPS),
           "-c:a", "aac",
-          "-b:a", "160k",
+          "-b:a", "128k",
           "-ar", "44100",
           "-ac", "2",
           "-shortest",
@@ -608,12 +627,33 @@ export async function renderShort(
         ];
         await run(ffmpegBin(), args, 240000, { cwd: workDir, label: `rendering scene ${i + 1}` });
       }
-      clipFiles.push(clipFile);
-      clipDurations.push(clipDur);
+      clipFiles[i] = clipFile;
+      clipDurations[i] = clipDur;
 
-      const sceneProgress = 8 + Math.round(((i + 1) / scenes.length) * 47); // 8→55%
-      await onProgress?.(sceneProgress, `Rendering scene ${i + 1}/${scenes.length}`);
-    }
+      scenesDone++;
+      const sceneProgress = 8 + Math.round((scenesDone / scenes.length) * 47); // 8→55%
+      await onProgress?.(sceneProgress, `Rendering scene ${scenesDone}/${scenes.length}`);
+    };
+
+    // Run scene renders in bounded-parallel batches. A failed scene throws and
+    // aborts the whole render (same behavior as the old sequential loop) — we
+    // surface the first error after awaiting all in-flight workers so partial
+    // clips are cleaned up by the workDir teardown.
+    let firstError: Error | null = null;
+    let cursor = 0;
+    const pool = Array.from({ length: Math.min(RENDER_CONCURRENCY, scenes.length) }, async () => {
+      while (cursor < scenes.length) {
+        const idx = cursor++;
+        try {
+          await renderOneScene(idx);
+        } catch (e) {
+          if (!firstError) firstError = e instanceof Error ? e : new Error(String(e));
+          cursor = scenes.length; // stop dispatching new scenes
+        }
+      }
+    });
+    await Promise.all(pool);
+    if (firstError) throw firstError;
 
     // ---- assemble: smooth crossfades (xfade) with concat fallback ----
     let assembled = false;
@@ -646,12 +686,12 @@ export async function renderShort(
           "-map", "[vout]",
           "-map", "[aout]",
           "-c:v", "libx264",
-          "-preset", "ultrafast",
-          "-crf", "21",
+          "-preset", "veryfast",
+          "-crf", "23",
           "-pix_fmt", "yuv420p",
           "-r", String(FPS),
           "-c:a", "aac",
-          "-b:a", "160k",
+          "-b:a", "128k",
           "-ar", "44100",
           "-ac", "2",
           outFile,

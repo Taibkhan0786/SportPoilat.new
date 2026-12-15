@@ -44,10 +44,16 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ path: strin
   }
 
   const type = MIME[path.extname(abs).toLowerCase()] ?? "application/octet-stream";
+  // Generated media (images/voice/video) is content-addressed by filename and
+  // NEVER mutates after creation, so browsers + CDNs can cache it for a year
+  // (immutable). This is the single biggest data-load speedup for the video
+  // library + studio: revisiting a video re-reads scene thumbs / the MP4 from
+  // the browser cache instead of re-streaming it from the server on every page
+  // load. Previously max-age=3600 forced a re-fetch every hour.
   const base = {
     "Content-Type": type,
     "Accept-Ranges": "bytes",
-    "Cache-Control": "public, max-age=3600",
+    "Cache-Control": "public, max-age=31536000, immutable",
   };
 
   const range = req.headers.get("range");

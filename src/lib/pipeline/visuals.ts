@@ -31,10 +31,11 @@ const styleDirective = (style: string) =>
 export async function generateVisualsForScenes(opts: {
   prompts: { sceneNumber: number; visualPrompt: string; narration?: string; caption?: string }[];
   style: string;
+  topic?: string;
   concurrency?: number;
   onProgress?: (pct: number, stage: string, created: number, failed: number) => void;
 }): Promise<{ visuals: SceneVisual[]; failures: { sceneNumber: number; error: string }[] }> {
-  const { prompts, style, onProgress, concurrency = 4 } = opts;
+  const { prompts, style, topic, onProgress, concurrency = 4 } = opts;
   const directive = styleDirective(style);
 
   const visuals: SceneVisual[] = [];
@@ -57,17 +58,24 @@ export async function generateVisualsForScenes(opts: {
   // prompt so visuals match the script. Previously only `visualPrompt` was used, so
   // stills drifted from the narration/caption — the #1 reported visual/script mismatch.
   // The motion pipeline (veo.ts buildMotionPrompt) already did this; now stills do too.
+  //
+  // The SUBJECT (what to actually draw) goes FIRST and most emphatic — image models
+  // weight the opening of the prompt most heavily, so leading with narration ensures
+  // the on-screen image shows what the scene is about instead of generic filler.
+  // `topic` (the video's overall subject) is injected as anchoring context so every
+  // scene stays on-topic even when narration is short.
+  const topicCtx = topic?.trim() ? ` This is for a video about: "${topic.trim().slice(0, 160)}".` : "";
   const buildPrompt = (p: { visualPrompt: string; narration?: string; caption?: string }) => {
     const narration = p.narration?.trim();
     const visual = p.visualPrompt?.trim();
     const subject = narration
-      ? `Scene depicts: ${narration.slice(0, 300)}`
+      ? `EXACT SCENE TO DEPICT (most important — draw exactly this): ${narration.slice(0, 300)}`
       : visual
-        ? `Scene depicts: ${visual.slice(0, 300)}`
+        ? `EXACT SCENE TO DEPICT (most important — draw exactly this): ${visual.slice(0, 300)}`
         : "";
-    const direction = visual && narration ? ` Visual direction: ${visual.slice(0, 200)}.` : "";
-    const captionCtx = p.caption?.trim() ? ` Caption context: "${p.caption.trim().slice(0, 120)}".` : "";
-    return `${subject}${direction}${captionCtx} ${directive}, vertical 9:16 cinematic composition, no text in image, no watermarks.`;
+    const direction = visual && narration ? ` Additional visual direction: ${visual.slice(0, 180)}.` : "";
+    const captionCtx = p.caption?.trim() ? ` On-screen caption context: "${p.caption.trim().slice(0, 100)}".` : "";
+    return `${subject}${topicCtx}${direction}${captionCtx} ${directive}, vertical 9:16 cinematic composition, no text in image, no watermarks, no logos.`;
   };
 
   const runScene = async (p: { sceneNumber: number; visualPrompt: string; narration?: string; caption?: string }) => {

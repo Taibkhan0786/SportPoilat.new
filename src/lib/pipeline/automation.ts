@@ -124,6 +124,7 @@ export async function runAutomationPipeline(userId: string) {
     const { visuals } = await generateVisualsForScenes({
       prompts: spec.scenes.map((s) => ({ sceneNumber: s.sceneNumber, visualPrompt: s.visualPrompt, narration: s.narration, caption: s.caption })),
       style,
+      topic: idea.topic,
     });
     for (const v of visuals) {
       await db.mediaAsset.create({

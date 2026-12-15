@@ -101,6 +101,7 @@ export async function renderIdeaToVideo(opts: {
       prompts: spec.scenes.map((s) => ({ sceneNumber: s.sceneNumber, visualPrompt: s.visualPrompt, narration: s.narration, caption: s.caption })),
       style,
       concurrency: 4,
+      topic: idea.topic,
     });
     for (const v of visuals) {
       await db.mediaAsset.create({
