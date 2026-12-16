@@ -13,9 +13,66 @@ let renderBusy = false;
 let publishBusy = false;
 let tickCount = 0;
 
+/** Reap jobs stuck in a transient state: a RUNNING render / UPLOADING /
+ * PROCESSING publish whose worker process died (container restart, OOM, crash)
+ * never flips it to FAILED, so the video stays "RENDERING" forever and the UI
+ * button is permanently disabled (the "stuck on Render" bug). This runs every
+ * ~5min (tick 100) and force-fails anything older than STALE_MS. */
+const STALE_MS = 15 * 60 * 1000; // 15 minutes — renders/publishes never take this long
+
+async function reapStaleJobs() {
+  const cutoff = new Date(Date.now() - STALE_MS);
+  try {
+    // Stuck renders: RUNNING longer than STALE_MS → FAILED, and unblock the video.
+    const stuckRenders = await db.renderJob.findMany({
+      where: { status: "RUNNING", startedAt: { lt: cutoff } },
+      select: { id: true, videoId: true },
+    });
+    for (const j of stuckRenders) {
+      await db.renderJob.update({
+        where: { id: j.id },
+        data: { status: "FAILED", error: "Reaped: job exceeded 15min (worker likely restarted)", completedAt: new Date(), stage: "Reaped (stale)" },
+      }).catch(() => {});
+      if (j.videoId) {
+        await db.video.update({
+          where: { id: j.videoId },
+          data: { status: "FAILED", statusMessage: "Render timed out — retry from Studio", progress: 0 },
+        }).catch(() => {});
+      }
+    }
+    if (stuckRenders.length) console.warn(`[worker/reaper] reaped ${stuckRenders.length} stale render job(s)`);
+
+    // Stuck publishes: UPLOADING/PROCESSING longer than STALE_MS → FAILED.
+    const stuckPublishes = await db.publishingJob.findMany({
+      where: { uploadStatus: { in: ["UPLOADING", "PROCESSING"] }, startedAt: { lt: cutoff } },
+      select: { id: true, videoId: true },
+    });
+    for (const j of stuckPublishes) {
+      await db.publishingJob.update({
+        where: { id: j.id },
+        data: { uploadStatus: "FAILED", error: "Reaped: publish exceeded 15min (worker likely restarted)", completedAt: new Date(), attempts: { increment: 1 } },
+      }).catch(() => {});
+      if (j.videoId) {
+        await db.video.update({
+          where: { id: j.videoId },
+          data: { statusMessage: "Publish timed out — retry", status: "READY" },
+        }).catch(() => {});
+      }
+    }
+    if (stuckPublishes.length) console.warn(`[worker/reaper] reaped ${stuckPublishes.length} stale publish job(s)`);
+  } catch (e) {
+    console.error("[worker/reaper]", e instanceof Error ? e.message : e);
+  }
+}
+
 async function tick() {
   tickCount++;
   try {
+    // Reap stuck jobs every ~5min (tick fires every 3s; 3 * 100 = 300s = 5min).
+    if (tickCount % 100 === 0) {
+      reapStaleJobs().catch((e) => console.error("[worker/reaper]", e.message));
+    }
+
     // render queue: one job at a time (rendering is CPU heavy)
     if (!renderBusy) {
       const next = await db.renderJob.findFirst({

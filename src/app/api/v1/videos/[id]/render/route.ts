@@ -43,7 +43,27 @@ export const POST = handler(async (req: NextRequest, ctx) => {
 
   const video = await db.video.findUnique({ where: { id }, include: { scenes: true } });
   if (!video || video.userId !== user.id) throw new HttpError(404, "Video not found");
-  if (video.status === "RENDERING") throw new HttpError(409, "Already rendering");
+
+  // Stuck-render recovery: if the video says RENDERING but no render job is
+  // actually RUNNING (the worker crashed / container restarted mid-render and
+  // never flipped it to FAILED), unblock it so the user can retry instead of
+  // getting 409 "Already rendering" forever (the "button stays disabled" bug).
+  if (video.status === "RENDERING") {
+    const live = await db.renderJob.findFirst({
+      where: { videoId: video.id, status: "RUNNING" },
+      select: { id: true },
+    });
+    if (live) throw new HttpError(409, "Already rendering");
+    // No live worker — it's a stale lock. Clear it and allow the retry.
+    await db.renderJob.updateMany({
+      where: { videoId: video.id, status: { in: ["QUEUED", "RUNNING"] } },
+      data: { status: "FAILED", error: "Cleared on retry (no live worker)", completedAt: new Date() },
+    }).catch(() => {});
+    await db.video.update({
+      where: { id: video.id },
+      data: { status: "READY", statusMessage: "Previous render was stuck — retrying", progress: 0 },
+    }).catch(() => {});
+  }
 
   const renderable = video.scenes.filter((s) => s.assetUrl && s.audioUrl);
   if (renderable.length === 0) {

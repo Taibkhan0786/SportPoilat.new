@@ -13,7 +13,7 @@ import { cn } from "@/lib/utils";
 import { APP_VERSION, APP_BUILD } from "@/lib/version";
 import {
   LayoutDashboard, Users, CreditCard, Tags, Coins, SlidersHorizontal,
-  Activity, Plug, ScrollText, ShieldCheck, LogOut, ExternalLink, Clapperboard, ShieldAlert, Wallet,
+  Activity, Plug, ScrollText, ShieldCheck, LogOut, ExternalLink, Clapperboard, ShieldAlert, Wallet, Wrench,
 } from "lucide-react";
 import { LoginPanel } from "./LoginPanel";
 import { OverviewPanel } from "./OverviewPanel";
@@ -26,11 +26,12 @@ import { JobsPanel } from "./JobsPanel";
 import { IntegrationsPanel } from "./IntegrationsPanel";
 import { PaymentsPanel } from "./PaymentsPanel";
 import { AuditPanel } from "./AuditPanel";
+import { MaintenancePanel } from "./MaintenancePanel";
 
 type AdminUser = { id: string; email: string; name: string; role: string };
 type TabId =
   | "overview" | "users" | "subscriptions" | "plans" | "credits"
-  | "pricing" | "payments" | "jobs" | "integrations" | "audit";
+  | "pricing" | "payments" | "jobs" | "integrations" | "audit" | "maintenance";
 
 const NAV: { id: TabId; label: string; icon: typeof LayoutDashboard; group: string }[] = [
   { id: "overview", label: "Overview", icon: LayoutDashboard, group: "Platform" },
@@ -43,6 +44,7 @@ const NAV: { id: TabId; label: string; icon: typeof LayoutDashboard; group: stri
   { id: "jobs", label: "Jobs Monitor", icon: Activity, group: "Operations" },
   { id: "integrations", label: "API & Integrations", icon: Plug, group: "Operations" },
   { id: "audit", label: "Audit Log", icon: ScrollText, group: "Operations" },
+  { id: "maintenance", label: "Maintenance & Reset", icon: Wrench, group: "Operations" },
 ];
 
 const TABS: Record<TabId, { title: string; description: string }> = {
@@ -56,6 +58,7 @@ const TABS: Record<TabId, { title: string; description: string }> = {
   jobs: { title: "Jobs Monitor", description: "Render and publishing pipelines across every tenant." },
   integrations: { title: "API & Integrations", description: "Google OAuth client, YouTube Data API key and provider status." },
   audit: { title: "Audit Log", description: "Immutable trail of every privileged action on this instance." },
+  maintenance: { title: "Maintenance & Reset", description: "Self-heal stuck jobs, clear the media cache, or wipe data. The 'site glitched — fix it' buttons." },
 };
 
 export function AdminApp() {
@@ -252,6 +255,7 @@ export function AdminApp() {
             {tab === "payments" && <PaymentsPanel />}
             {tab === "integrations" && <IntegrationsPanel />}
             {tab === "audit" && <AuditPanel />}
+            {tab === "maintenance" && <MaintenancePanel />}
           </div>
         </main>
       </div>
