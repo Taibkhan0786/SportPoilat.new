@@ -5,6 +5,8 @@ import { handler, ok, parseBody } from "@/lib/api";
 import { chargeCredits, releaseCredits, renderCreditsForDuration } from "@/lib/usage";
 import { audit } from "@/lib/notify";
 import { z } from "zod";
+import fs from "fs/promises";
+import path from "path";
 
 const bodySchema = z.object({
   /** "fast" = cinematic zoom-pan only (renders in ~30-60s).
@@ -20,6 +22,42 @@ const bodySchema = z.object({
   /** Output aspect ratio (9:16 / 16:9 / 1:1 / 4:5). */
   aspectRatio: z.enum(["9:16", "16:9", "1:1", "4:5"]).optional(),
 }).optional();
+
+/** Convert a public /uploads/... or /audio/... asset URL to an absolute disk
+ *  path so we can check it actually exists before queuing a render. */
+function assetUrlToDisk(url: string): string {
+  // strip query/hash, take the path part
+  const rel = url.replace(/^https?:\/\/[^/]+/, "").replace(/\?.*$/, "").replace(/#.*$/, "");
+  // rel is like "/uploads/images/scene_1.png" or "/audio/vo_xxx.mp3"
+  const clean = rel.replace(/^\//, "");
+  // resolve relative to the standalone process CWD (uploads/ sits at project root)
+  return path.resolve(process.cwd(), clean);
+}
+
+/** Pre-validate that every scene's image + audio file still exists on disk.
+ *  After a "Clear Cache" / "Reset All Media" the DB may still hold scenes whose
+ *  asset files were deleted — rendering those fails mid-way with a confusing
+ *  "Scene X image is missing on disk" error from ffmpeg. Fail fast here with a
+ *  clear message + a hint to regenerate. */
+async function findMissingAssets(
+  scenes: { sceneNumber: number; assetUrl: string | null; audioUrl: string | null }[]
+): Promise<{ missing: { sceneNumber: number; kind: "image" | "audio"; url: string }[]; total: number }> {
+  const missing: { sceneNumber: number; kind: "image" | "audio"; url: string }[] = [];
+  for (const s of scenes) {
+    if (!s.assetUrl || !s.audioUrl) continue; // already filtered as non-renderable upstream
+    try {
+      await fs.access(assetUrlToDisk(s.assetUrl));
+    } catch {
+      missing.push({ sceneNumber: s.sceneNumber, kind: "image", url: s.assetUrl });
+    }
+    try {
+      await fs.access(assetUrlToDisk(s.audioUrl));
+    } catch {
+      missing.push({ sceneNumber: s.sceneNumber, kind: "audio", url: s.audioUrl });
+    }
+  }
+  return { missing, total: scenes.filter((s) => s.assetUrl && s.audioUrl).length };
+}
 
 /**
  * POST /api/v1/videos/[id]/render — queue an async render job (PRD §6.9/§12).
@@ -68,6 +106,25 @@ export const POST = handler(async (req: NextRequest, ctx) => {
   const renderable = video.scenes.filter((s) => s.assetUrl && s.audioUrl);
   if (renderable.length === 0) {
     throw new HttpError(400, "No renderable scenes — generate voiceover and visuals first");
+  }
+
+  // Pre-validate: every renderable scene's image + audio must still exist on
+  // disk. After "Clear Cache" / "Reset All Media" the DB can hold scenes whose
+  // files were deleted — rendering those fails deep in ffmpeg with a cryptic
+  // "Scene X image is missing on disk" error and the video looks stuck. Fail
+  // fast here with a clear, actionable message instead.
+  const { missing, total } = await findMissingAssets(video.scenes);
+  if (missing.length > 0) {
+    const imgMissing = missing.filter((m) => m.kind === "image").length;
+    const audMissing = missing.filter((m) => m.kind === "audio").length;
+    const parts: string[] = [];
+    if (imgMissing) parts.push(`${imgMissing} image(s)`);
+    if (audMissing) parts.push(`${audMissing} audio clip(s)`);
+    throw new HttpError(
+      409,
+      `Cannot render — ${parts.join(" + ")} were deleted from the server (this happens after "Clear Cache" or "Reset All Media"). ` +
+      `Open the video in AI Studio and click "Regenerate visuals & voice" to rebuild them, then render again.`
+    );
   }
 
   // Duration-based credit calculation: (duration / 10) × 15 credits.

@@ -20,7 +20,7 @@ import {
   Wand2, Lightbulb, FileText, Mic, ImageIcon, Film, UploadCloud,
   ArrowRight, ArrowLeft, RefreshCw, Check, Loader2, Pencil, CalendarClock, Download, Play,
   Sparkles, PenLine, ShoppingBag, Clapperboard, Zap, Sparkle, Youtube, Instagram,
-  Coins, AlertTriangle,
+  Coins, AlertTriangle, Wrench, RotateCw,
 } from "lucide-react";
 
 type Idea = { id: string; topic: string; hook: string; angle: string; duration: number; score: number; sources: { title: string; url: string }[] };
@@ -412,6 +412,25 @@ export function Studio() {
   }, [mode, step, busy, video, script, idea, topic, language, tone, voice, style, duration, ttvText, ttvTitle, ttvModel, ttvVoice, ttvDuration, ttvStyle]);
 
   // ---- Restart the poll when the tab regains focus ----
+  // Pick up a topic handed off from the Channels dashboard ("Use this idea" —
+  // channel analysis). Read once on mount, then clear the slot so a later
+  // navigation to Studio doesn't re-overwrite an in-progress brief.
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem("sp_studio_topic");
+      if (!raw) return;
+      const parsed = JSON.parse(raw) as { topic?: string; hook?: string; angle?: string; duration?: number };
+      if (parsed.topic) {
+        setTopic(parsed.topic);
+        if (parsed.duration) setDuration(parsed.duration);
+        setMode("ai");
+        setStep(0);
+        toast.success(`Loaded "${parsed.topic.slice(0, 40)}${parsed.topic.length > 40 ? "…" : ""}" — click Generate to script it`);
+      }
+      localStorage.removeItem("sp_studio_topic");
+    } catch { /* private mode / bad JSON */ }
+  }, []);
+
   // Browsers throttle setInterval in background tabs, so a render poll can stall
   // while the user is away. On focus, if the video is still rendering but no poll
   // is running, restart it so progress keeps updating live.
@@ -1738,6 +1757,77 @@ export function Studio() {
                 </div>
                 {video.status === "PENDING_APPROVAL" && (
                   <Button onClick={() => setStep(6)}>Review video <ArrowRight className="ml-2 h-4 w-4" /></Button>
+                )}
+                {video.status === "FAILED" && (
+                  <div className="space-y-3 rounded-lg border border-destructive/40 bg-destructive/5 p-4">
+                    <div className="flex items-start gap-2">
+                      <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-destructive" />
+                      <div className="text-sm">
+                        <p className="font-medium text-destructive">Render failed</p>
+                        <p className="mt-1 text-muted-foreground">{video.error || video.statusMessage || "An error occurred during rendering."}</p>
+                        {/missing|deleted|repair|clear cache|reset media/i.test(video.error || "") && (
+                          <p className="mt-1.5 text-xs text-muted-foreground">
+                            This usually happens after &quot;Clear Cache&quot; or &quot;Reset All Media&quot; deleted the scene files.
+                            Click <b>Repair</b> to rebuild the visuals + voice, then render again.
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={busy === "repair"}
+                        onClick={async () => {
+                          setBusy("repair");
+                          try {
+                            const d = await api.post<{ message: string }>(`/api/v1/videos/${video.id}/repair-assets`, {});
+                            toast.success(d.message || "Assets rebuilt — you can render now");
+                            const cur = await api.get<{ video: VideoT }>(`/api/v1/videos/${video.id}`);
+                            setVideo(cur.video);
+                          } catch (e) {
+                            toastError(e);
+                          } finally {
+                            setBusy(null);
+                          }
+                        }}
+                      >
+                        {busy === "repair" ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : <Wrench className="mr-1.5 h-3.5 w-3.5" />}
+                        Repair visuals &amp; voice
+                      </Button>
+                      <Button
+                        size="sm"
+                        disabled={busy === "render"}
+                        onClick={async () => {
+                          setBusy("render");
+                          try {
+                            await api.post(`/api/v1/videos/${video.id}/render`, {
+                              motionMode, captions, style: renderStyle, aspectRatio,
+                            });
+                            toast.success("Render re-queued");
+                            if (pollRef.current) clearInterval(pollRef.current);
+                            pollRef.current = setInterval(async () => {
+                              try {
+                                const cur = await api.get<{ video: VideoT }>(`/api/v1/videos/${video.id}`);
+                                setVideo(cur.video);
+                                if (!["RENDERING", "DRAFT", "QUALITY_CHECK"].includes(cur.video.status)) {
+                                  if (pollRef.current) clearInterval(pollRef.current);
+                                  setBusy(null);
+                                  setStep(6);
+                                }
+                              } catch { /* keep polling */ }
+                            }, 3000);
+                          } catch (e) {
+                            toastError(e);
+                            setBusy(null);
+                          }
+                        }}
+                      >
+                        {busy === "render" ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : <RotateCw className="mr-1.5 h-3.5 w-3.5" />}
+                        Retry render
+                      </Button>
+                    </div>
+                  </div>
                 )}
               </div>
             ) : (

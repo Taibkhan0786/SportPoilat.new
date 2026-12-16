@@ -225,3 +225,21 @@ export function startWorker() {
   // first tick after a short delay to let the app settle
   setTimeout(tick, 2000);
 }
+
+/** Is the background worker loop running in this process? (Used by the
+ *  /api/v1/worker health endpoint so the Studio can tell the user whether a
+ *  stuck render is because the worker is down.) */
+export function isWorkerAlive(): boolean {
+  return Boolean(globalForWorker.spWorkerStarted && globalForWorker.spWorkerTimers?.length);
+}
+
+/** Force an immediate worker tick — used by POST /api/v1/worker to nudge a
+ *  stuck render without waiting for the 3s interval. No-op if the worker
+ *  hasn't started yet. */
+export function forceTick() {
+  if (globalForWorker.spWorkerStarted) {
+    tick().catch((e) => console.error("[worker/force-tick]", e instanceof Error ? e.message : e));
+  } else {
+    startWorker();
+  }
+}

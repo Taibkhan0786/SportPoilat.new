@@ -103,6 +103,17 @@ export function Shell() {
     };
   }, [setUnread]);
 
+  /** Listen for cross-view navigation events (e.g. the Channels dashboard's
+   *  "Use this idea" button dispatches sp-navigate to jump to AI Studio). */
+  useEffect(() => {
+    const onNavigate = (e: Event) => {
+      const detail = (e as CustomEvent<string>).detail;
+      if (typeof detail === "string" && detail) setView(detail);
+    };
+    window.addEventListener("sp-navigate", onNavigate as EventListener);
+    return () => window.removeEventListener("sp-navigate", onNavigate as EventListener);
+  }, [setView]);
+
   /** Click a notification → mark read + open the linked view/resource. */
   async function openNotification(n: (typeof notifications)[number]) {
     if (!n.readAt) {

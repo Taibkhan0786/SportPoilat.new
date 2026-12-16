@@ -14,7 +14,7 @@ import { toast } from "sonner";
 import {
   Youtube, Loader2, Plus, Trash2, Users, Eye, Film, ThumbsUp, MessageSquare,
   ArrowLeft, RefreshCw, ExternalLink, Settings2, Radio, TrendingUp, Info, KeyRound, FlaskConical,
-  Instagram, CalendarDays,
+  Instagram, CalendarDays, Copy, Check, Sparkles,
 } from "lucide-react";
 import {
   ResponsiveContainer, LineChart, Line, XAxis, YAxis, Tooltip, CartesianGrid, Legend,
@@ -510,7 +510,12 @@ function ConnectDialog({
   isAdmin: boolean;
   onConnected: () => void;
 }) {
-  const [tab, setTab] = useState<"oauth" | "apikey" | "sandbox">("oauth");
+  // Default to the easiest working option: Sandbox needs zero setup (works
+  // instantly), OAuth needs admin Google-Cloud config. If OAuth is already
+  // configured, lead with it (the user clearly set it up on purpose).
+  const [tab, setTab] = useState<"oauth" | "apikey" | "sandbox">(
+    config?.oauth.configured ? "oauth" : "sandbox"
+  );
   const [title, setTitle] = useState("");
   const [handle, setHandle] = useState("");
   const [clientId, setClientId] = useState("");
@@ -518,6 +523,7 @@ function ConnectDialog({
   const [apiKeyInput, setApiKeyInput] = useState("");
   const [busy, setBusy] = useState(false);
   const [savingConfig, setSavingConfig] = useState(false);
+  const [copiedUri, setCopiedUri] = useState(false);
 
   const oauthReady = config?.oauth.configured ?? false;
   const apiKeyReady = config?.apiKey.configured ?? false;
@@ -589,7 +595,8 @@ function ConnectDialog({
         <DialogHeader>
           <DialogTitle>Connect a YouTube channel</DialogTitle>
           <DialogDescription>
-            Real-time dashboards need a live connection — sign in with Google (OAuth 2.0) or pull public stats with a YouTube Data API key.
+            <b>Sandbox</b> connects in one click (no setup — test the whole pipeline).
+            <b>OAuth</b> or <b>API key</b> add real-time stats + uploads, but need a one-time admin setup in Google Cloud Console.
           </DialogDescription>
         </DialogHeader>
 
@@ -628,9 +635,30 @@ function ConnectDialog({
                   <ol className="list-inside list-decimal space-y-0.5">
                     <li>Open <span className="font-mono">console.cloud.google.com</span> → APIs &amp; Services → enable <b>YouTube Data API v3</b></li>
                     <li>Create <b>OAuth client ID</b> (type: Web application)</li>
-                    <li>Add this authorized redirect URI:</li>
+                    <li>Add this <b>exact</b> authorized redirect URI (copy it):</li>
                   </ol>
-                  <code className="mt-1.5 block break-all rounded bg-muted px-2 py-1 font-mono text-[10px]">{config?.redirectUri ?? "…"}</code>
+                  <div className="mt-1.5 flex items-center gap-1.5">
+                    <code className="block flex-1 break-all rounded bg-muted px-2 py-1 font-mono text-[10px]">{config?.redirectUri ?? "…"}</code>
+                    <Button
+                      size="icon"
+                      variant="outline"
+                      className="h-7 w-7 shrink-0"
+                      title="Copy redirect URI"
+                      onClick={async () => {
+                        try {
+                          await navigator.clipboard.writeText(config?.redirectUri ?? "");
+                          setCopiedUri(true);
+                          toast.success("Redirect URI copied — paste it in Google Cloud Console");
+                          setTimeout(() => setCopiedUri(false), 2000);
+                        } catch { /* clipboard blocked */ }
+                      }}
+                    >
+                      {copiedUri ? <Check className="h-3.5 w-3.5 text-emerald-500" /> : <Copy className="h-3.5 w-3.5" />}
+                    </Button>
+                  </div>
+                  <p className="mt-2 rounded bg-amber-500/10 px-2 py-1.5 text-amber-600 dark:text-amber-400">
+                    ⚠️ If Google shows &quot;redirect_uri_mismatch&quot; after consent, this exact URI is missing from your OAuth client&apos;s authorized redirect URIs.
+                  </p>
                 </div>
                 {isAdmin ? (
                   <div className="space-y-2">
@@ -722,6 +750,9 @@ function ChannelDashboard({ channel, onBack }: { channel: Channel; onBack: () =>
   const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
   const [tick, setTick] = useState(0);
+  const [analyzing, setAnalyzing] = useState(false);
+  const [analysis, setAnalysis] = useState<{ ideas: { topic: string; hook: string; angle: string; duration: number; score: number; rationale?: string }[]; channelSummary?: { niche: string; tone: string; audience: string; contentStyle: string }; analyzedFrom?: { videosAnalyzed: number; instagramConnected: boolean } } | null>(null);
+  const [showAnalysis, setShowAnalysis] = useState(false);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   const fetchDashboard = useCallback(async (silent = false) => {
@@ -756,6 +787,26 @@ function ChannelDashboard({ channel, onBack }: { channel: Channel; onBack: () =>
       toastError(e);
     } finally {
       setSyncing(false);
+    }
+  }
+
+  /** Analyze this channel's recent uploads + stats, then generate matching
+   *  content ideas (kept on-brand so the user grows the same audience). */
+  async function analyzeChannel() {
+    setAnalyzing(true);
+    try {
+      const d = await api.post<{
+        ideas: { topic: string; hook: string; angle: string; duration: number; score: number; rationale?: string }[];
+        channelSummary: { niche: string; tone: string; audience: string; contentStyle: string };
+        analyzedFrom: { videosAnalyzed: number; instagramConnected: boolean };
+      }>(`/api/v1/channels/${channel.id}/analyze-and-suggest`, {});
+      setAnalysis(d);
+      setShowAnalysis(true);
+      toast.success(`${d.ideas.length} on-brand ideas ready — based on your channel's proven winners`);
+    } catch (e) {
+      toastError(e);
+    } finally {
+      setAnalyzing(false);
     }
   }
 
@@ -811,14 +862,18 @@ function ChannelDashboard({ channel, onBack }: { channel: Channel; onBack: () =>
             </p>
           </div>
         </div>
-        <div className="flex items-center gap-2">
-          <Button variant="outline" size="sm" onClick={syncNow} disabled={syncing}>
-            <RefreshCw className={`mr-1.5 h-3.5 w-3.5 ${syncing ? "animate-spin" : ""}`} /> Sync now
-          </Button>
-          <a href={`https://www.youtube.com/channel/${ch.channelId}`} target="_blank" rel="noreferrer">
-            <Button variant="outline" size="sm"><ExternalLink className="mr-1.5 h-3.5 w-3.5" /> Open on YouTube</Button>
-          </a>
-        </div>
+      <div className="flex items-center gap-2">
+        <Button variant="default" size="sm" disabled={analyzing} onClick={analyzeChannel}>
+          {analyzing ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : <Sparkles className="mr-1.5 h-3.5 w-3.5" />}
+          Generate matching content
+        </Button>
+        <Button variant="outline" size="sm" onClick={syncNow} disabled={syncing}>
+          <RefreshCw className={`mr-1.5 h-3.5 w-3.5 ${syncing ? "animate-spin" : ""}`} /> Sync now
+        </Button>
+        <a href={`https://www.youtube.com/channel/${ch.channelId}`} target="_blank" rel="noreferrer">
+          <Button variant="outline" size="sm"><ExternalLink className="mr-1.5 h-3.5 w-3.5" /> Open on YouTube</Button>
+        </a>
+      </div>
       </div>
 
       {data.stale && data.syncNote && (
@@ -918,6 +973,68 @@ function ChannelDashboard({ channel, onBack }: { channel: Channel; onBack: () =>
         </CardContent>
       </Card>
       <span className="hidden">{tick}</span>
+
+      {/* Channel analysis → matching content ideas */}
+      <Dialog open={showAnalysis} onOpenChange={setShowAnalysis}>
+        <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2"><Sparkles className="h-5 w-5 text-primary" /> Content ideas matching your channel</DialogTitle>
+            <DialogDescription>
+              {analysis?.analyzedFrom
+                ? `Based on ${analysis.analyzedFrom.videosAnalyzed} recent upload(s)${analysis.analyzedFrom.instagramConnected ? " + your Instagram" : ""}. Pick one to script + render in AI Studio.`
+                : "On-brand ideas that fit your channel's proven style."}
+            </DialogDescription>
+          </DialogHeader>
+
+          {analysis?.channelSummary && (
+            <div className="rounded-lg border border-border/60 bg-card/40 p-3 text-xs">
+              <div className="mb-1.5 font-medium text-foreground">Channel profile (AI-derived)</div>
+              <div className="grid gap-1.5 sm:grid-cols-2">
+                <div><span className="text-muted-foreground">Niche:</span> {analysis.channelSummary.niche}</div>
+                <div><span className="text-muted-foreground">Tone:</span> {analysis.channelSummary.tone}</div>
+                <div><span className="text-muted-foreground">Audience:</span> {analysis.channelSummary.audience}</div>
+                <div><span className="text-muted-foreground">Style:</span> {analysis.channelSummary.contentStyle}</div>
+              </div>
+            </div>
+          )}
+
+          <div className="space-y-3">
+            {analysis?.ideas.map((idea, i) => (
+              <div key={i} className="rounded-lg border border-border/60 p-3">
+                <div className="mb-1.5 flex items-center justify-between gap-2">
+                  <h4 className="text-sm font-semibold">{idea.topic}</h4>
+                  <Badge variant="outline" className="shrink-0 text-[10px]">
+                    <span className={idea.score >= 85 ? "text-emerald-500" : idea.score >= 70 ? "text-amber-500" : "text-muted-foreground"}>
+                      {idea.score}/100 fit
+                    </span>
+                  </Badge>
+                </div>
+                <p className="text-xs text-muted-foreground"><span className="font-medium text-foreground">Hook:</span> &ldquo;{idea.hook}&rdquo;</p>
+                <p className="mt-1 text-xs text-muted-foreground"><span className="font-medium text-foreground">Angle:</span> {idea.angle}</p>
+                {idea.rationale && <p className="mt-1 text-xs italic text-muted-foreground">{idea.rationale}</p>}
+                <div className="mt-2 flex items-center justify-between">
+                  <span className="text-[11px] text-muted-foreground">~{idea.duration}s</span>
+                  <Button
+                    size="sm"
+                    onClick={() => {
+                      // hand the idea off to the Studio as a custom topic
+                      try {
+                        localStorage.setItem("sp_studio_topic", JSON.stringify({ topic: idea.topic, hook: idea.hook, angle: idea.angle, duration: idea.duration, source: `channel:${channel.id}` }));
+                      } catch { /* private mode */ }
+                      setShowAnalysis(false);
+                      // navigate to the Studio (the SPA Shell listens for this)
+                      window.dispatchEvent(new CustomEvent("sp-navigate", { detail: "studio" }));
+                      toast.success("Idea sent to AI Studio — start a script from this topic");
+                    }}
+                  >
+                    Use this idea <ArrowLeft className="ml-1.5 h-3.5 w-3.5 rotate-180" />
+                  </Button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
