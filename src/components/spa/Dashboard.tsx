@@ -40,8 +40,18 @@ export function Dashboard() {
 
   useEffect(() => {
     load();
-    const t = setInterval(load, 10000);
-    return () => clearInterval(t);
+    // Poll every 30s (was 10s — that hit the DB 6x/min per active tab). Pause
+    // when the tab is hidden so background tabs don't burn server queries.
+    let t: ReturnType<typeof setInterval>;
+    const start = () => { t = setInterval(load, 30000); };
+    const stop = () => clearInterval(t);
+    const onVis = () => {
+      if (document.hidden) stop();
+      else { load(); start(); } // refresh immediately when returning to the tab
+    };
+    start();
+    document.addEventListener("visibilitychange", onVis);
+    return () => { stop(); document.removeEventListener("visibilitychange", onVis); };
   }, [load]);
 
   if (loading && !data) {

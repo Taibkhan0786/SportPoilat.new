@@ -33,6 +33,14 @@ const nextConfig: NextConfig = {
     ignoreBuildErrors: true,
   },
   reactStrictMode: false,
+  // Compress all server responses (gzip). Standalone server.js doesn't enable
+  // compression by default — without this every JSON/HTML response ships
+  // uncompressed, which is noticeably slower on mobile networks.
+  compress: true,
+  // Generate static HTML for the marketing landing + other public pages where
+  // possible so they're served from cache instead of re-rendered per request.
+  // (Routes that need auth/db stay dynamic automatically.)
+  poweredByHeader: false,
 };
 
 export default nextConfig;

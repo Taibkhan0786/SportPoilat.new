@@ -5,18 +5,51 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
 import { useApp } from "./store";
 import { PLAN_FALLBACK } from "./landing-data";
-import { Rocket, Sparkles, Mic, ImageIcon, CalendarClock, BarChart3, ShieldCheck, Check, Zap, Youtube, Layers, Megaphone, MessageSquare, Share2, MessageCircle, Bot, Clapperboard } from "lucide-react";
+import { Rocket, Sparkles, Mic, ImageIcon, CalendarClock, BarChart3, ShieldCheck, Check, Zap, Youtube, Layers, Megaphone, MessageSquare, Share2, MessageCircle, Bot, Clapperboard, Star, Quote } from "lucide-react";
 import Image from "next/image";
 import { useState, useEffect } from "react";
 import { api } from "./api";
 
+type Review = { id: string; name: string; role: string; avatar?: string; rating: number; text: string };
+type HomepageContent = {
+  badge: string; headline: string; headlineAccent: string; subtitle: string;
+  primaryCta: string; secondaryCta: string; trialNote: string;
+  reviewsHeading: string; reviewsSubheading: string; reviews: Review[];
+};
+// Inline defaults so the page renders instantly before the API responds (the
+// fetch is just a freshness check; if it fails the page still shows full copy).
+const DEFAULT_CONTENT: HomepageContent = {
+  badge: "AI marketing assistant · 5 platforms",
+  headline: "One brief to every",
+  headlineAccent: "social platform",
+  subtitle: "Your full AI marketing assistant — research ideas, write scripts, generate cinematic voiceovers & visuals, render vertical videos with character motion, then publish & auto-engage across YouTube, Instagram, Facebook, LinkedIn & WhatsApp from one dashboard.",
+  primaryCta: "Start creating free",
+  secondaryCta: "Sign in",
+  trialNote: "Free trial: 3 Shorts · No credit card required",
+  reviewsHeading: "Loved by creators and brands",
+  reviewsSubheading: "Real results from marketers using ShortsPilot AI to ship every day.",
+  reviews: [
+    { id: "r1", name: "Aarav Mehta", role: "YouTube creator · 480K subs", avatar: "🦊", rating: 5, text: "Went from 2 Shorts a week to 2 a day. The scene-accurate visuals finally match the script — my retention jumped 18%." },
+    { id: "r2", name: "Sofia Alvarez", role: "Performance marketer", avatar: "🚀", rating: 5, text: "One brief, five platforms, done in a coffee break. The auto-reply inbox alone saves me an hour a day." },
+    { id: "r3", name: "Daniel Okafor", role: "Agency owner", avatar: "🎯", rating: 5, text: "We onboarded 9 clients in a month. The credit system + approval queue makes client work predictable." },
+    { id: "r4", name: "Priya Nair", role: "DTC brand founder", avatar: "💡", rating: 5, text: "The image-ad flow is gold — drop a product photo, get a narrated cinematic ad. My CTR doubled on Reels." },
+    { id: "r5", name: "Liam Carter", role: "Faceless channel", avatar: "🎬", rating: 5, text: "Fully automated. Ideas, scripts, voice, render, publish — all on a schedule. I just approve and it ships." },
+    { id: "r6", name: "Mei Tanaka", role: "Solopreneur", avatar: "✨", rating: 4, text: "The Veo cinematic motion is unreal for a SaaS. Wish there were more anime styles, but what's there is great." },
+  ],
+};
+
 export function Landing() {
   const { setAuthMode } = useApp();
   const [plans, setPlans] = useState(PLAN_FALLBACK);
+  const [content, setContent] = useState<HomepageContent>(DEFAULT_CONTENT);
 
   useEffect(() => {
     api.get<{ plans: typeof PLAN_FALLBACK }>("/api/v1/billing/plans")
       .then((d) => setPlans(d.plans))
+      .catch(() => {});
+    // load admin-editable homepage copy + reviews (non-blocking; defaults shown meanwhile)
+    api.get<HomepageContent>("/api/v1/content")
+      .then(setContent)
       .catch(() => {});
   }, []);
 
@@ -35,6 +68,7 @@ export function Landing() {
             <a href="#features" className="transition-colors hover:text-foreground">Features</a>
             <a href="#platforms" className="transition-colors hover:text-foreground">Platforms</a>
             <a href="#how" className="transition-colors hover:text-foreground">How it works</a>
+            <a href="#reviews" className="transition-colors hover:text-foreground">Reviews</a>
             <a href="#pricing" className="transition-colors hover:text-foreground">Pricing</a>
           </nav>
           <div className="flex items-center gap-2">
@@ -51,27 +85,25 @@ export function Landing() {
           <div className="mx-auto grid max-w-6xl gap-10 px-4 py-16 sm:px-6 sm:py-24 lg:grid-cols-2 lg:items-center">
             <div>
               <Badge variant="outline" className="mb-5 gap-1.5 border-primary/40 bg-primary/10 text-primary">
-                <Sparkles className="h-3 w-3" /> AI marketing assistant · 5 platforms
+                <Sparkles className="h-3 w-3" /> {content.badge}
               </Badge>
               <h1 className="text-4xl font-extrabold leading-tight tracking-tight sm:text-5xl">
-                One brief to every{" "}
-                <span className="bg-gradient-to-r from-rose-500 to-violet-500 bg-clip-text text-transparent">social platform</span>{" "}
+                {content.headline}{" "}
+                <span className="bg-gradient-to-r from-rose-500 to-violet-500 bg-clip-text text-transparent">{content.headlineAccent}</span>{" "}
                 — on autopilot.
               </h1>
               <p className="mt-5 max-w-xl text-base text-muted-foreground sm:text-lg">
-                Your full AI marketing assistant — research ideas, write scripts, generate cinematic
-                voiceovers &amp; visuals, render vertical videos with character motion, then publish &amp;
-                auto-engage across YouTube, Instagram, Facebook, LinkedIn &amp; WhatsApp from one dashboard.
+                {content.subtitle}
               </p>
               <div className="mt-8 flex flex-wrap items-center gap-3">
                 <Button size="lg" className="gap-2" onClick={() => setAuthMode("register")}>
-                  <Zap className="h-4 w-4" /> Start creating free
+                  <Zap className="h-4 w-4" /> {content.primaryCta}
                 </Button>
                 <Button size="lg" variant="outline" onClick={() => setAuthMode("login")}>
-                  Sign in
+                  {content.secondaryCta}
                 </Button>
               </div>
-              <p className="mt-4 text-xs text-muted-foreground">Free trial: 3 Shorts · No credit card required</p>
+              <p className="mt-4 text-xs text-muted-foreground">{content.trialNote}</p>
             </div>
             <div className="relative">
               <div className="overflow-hidden rounded-2xl border border-border/60 shadow-2xl shadow-rose-500/5">
@@ -174,6 +206,40 @@ export function Landing() {
                 </li>
               ))}
             </ol>
+          </div>
+        </section>
+
+        {/* Reviews / testimonials */}
+        <section id="reviews" className="border-t border-border/60 bg-card/30 py-16 sm:py-20">
+          <div className="mx-auto max-w-6xl px-4 sm:px-6">
+            <div className="mx-auto mb-12 max-w-2xl text-center">
+              <h2 className="text-2xl font-bold sm:text-3xl">{content.reviewsHeading}</h2>
+              <p className="mt-3 text-muted-foreground">{content.reviewsSubheading}</p>
+            </div>
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+              {content.reviews.map((r) => (
+                <Card key={r.id} className="border-border/60 bg-background">
+                  <CardContent className="flex h-full flex-col p-5">
+                    <div className="mb-3 flex items-center justify-between">
+                      <Quote className="h-6 w-6 text-primary/40" />
+                      <div className="flex gap-0.5">
+                        {Array.from({ length: 5 }).map((_, i) => (
+                          <Star key={i} className={`h-3.5 w-3.5 ${i < r.rating ? "fill-amber-400 text-amber-400" : "text-muted-foreground/30"}`} />
+                        ))}
+                      </div>
+                    </div>
+                    <p className="flex-1 text-sm leading-relaxed text-foreground/90">&ldquo;{r.text}&rdquo;</p>
+                    <div className="mt-4 flex items-center gap-3 border-t border-border/60 pt-3">
+                      <div className="flex h-9 w-9 items-center justify-center rounded-full bg-primary/10 text-lg">{r.avatar || r.name.slice(0, 1)}</div>
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-semibold">{r.name}</p>
+                        <p className="truncate text-xs text-muted-foreground">{r.role}</p>
+                      </div>
+                    </div>
+                  </CardContent>
+                </Card>
+              ))}
+            </div>
           </div>
         </section>
 

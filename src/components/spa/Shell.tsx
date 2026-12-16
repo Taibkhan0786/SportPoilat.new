@@ -88,10 +88,18 @@ export function Shell() {
         })
         .catch(() => {});
     poll();
-    const t = setInterval(poll, 15000);
+    // Poll every 30s (was 15s) and pause when the tab is hidden — cuts
+    // notification queries by ~4x for background tabs.
+    let t: ReturnType<typeof setInterval>;
+    const start = () => { t = setInterval(poll, 30000); };
+    const stop = () => clearInterval(t);
+    const onVis = () => { if (document.hidden) stop(); else { poll(); start(); } };
+    start();
+    document.addEventListener("visibilitychange", onVis);
     return () => {
       alive = false;
-      clearInterval(t);
+      stop();
+      document.removeEventListener("visibilitychange", onVis);
     };
   }, [setUnread]);
 

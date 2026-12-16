@@ -44,10 +44,17 @@ export function JobsPanel() {
 
   useEffect(() => {
     const t0 = setTimeout(load, 0);
-    const t = setInterval(load, 15000);
+    // Poll every 20s (was 15s) and pause when the tab is hidden.
+    let t: ReturnType<typeof setInterval>;
+    const start = () => { t = setInterval(load, 20000); };
+    const stop = () => clearInterval(t);
+    const onVis = () => { if (document.hidden) stop(); else { load(); start(); } };
+    start();
+    document.addEventListener("visibilitychange", onVis);
     return () => {
       clearTimeout(t0);
-      clearInterval(t);
+      stop();
+      document.removeEventListener("visibilitychange", onVis);
     };
   }, [load]);
 

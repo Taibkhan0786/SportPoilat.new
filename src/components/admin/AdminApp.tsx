@@ -13,7 +13,7 @@ import { cn } from "@/lib/utils";
 import { APP_VERSION, APP_BUILD } from "@/lib/version";
 import {
   LayoutDashboard, Users, CreditCard, Tags, Coins, SlidersHorizontal,
-  Activity, Plug, ScrollText, ShieldCheck, LogOut, ExternalLink, Clapperboard, ShieldAlert, Wallet, Wrench,
+  Activity, Plug, ScrollText, ShieldCheck, LogOut, ExternalLink, Clapperboard, ShieldAlert, Wallet, Wrench, LayoutTemplate,
 } from "lucide-react";
 import { LoginPanel } from "./LoginPanel";
 import { OverviewPanel } from "./OverviewPanel";
@@ -27,11 +27,12 @@ import { IntegrationsPanel } from "./IntegrationsPanel";
 import { PaymentsPanel } from "./PaymentsPanel";
 import { AuditPanel } from "./AuditPanel";
 import { MaintenancePanel } from "./MaintenancePanel";
+import { HomepagePanel } from "./HomepagePanel";
 
 type AdminUser = { id: string; email: string; name: string; role: string };
 type TabId =
   | "overview" | "users" | "subscriptions" | "plans" | "credits"
-  | "pricing" | "payments" | "jobs" | "integrations" | "audit" | "maintenance";
+  | "pricing" | "payments" | "jobs" | "integrations" | "audit" | "maintenance" | "homepage";
 
 const NAV: { id: TabId; label: string; icon: typeof LayoutDashboard; group: string }[] = [
   { id: "overview", label: "Overview", icon: LayoutDashboard, group: "Platform" },
@@ -45,6 +46,7 @@ const NAV: { id: TabId; label: string; icon: typeof LayoutDashboard; group: stri
   { id: "integrations", label: "API & Integrations", icon: Plug, group: "Operations" },
   { id: "audit", label: "Audit Log", icon: ScrollText, group: "Operations" },
   { id: "maintenance", label: "Maintenance & Reset", icon: Wrench, group: "Operations" },
+  { id: "homepage", label: "Homepage Content", icon: LayoutTemplate, group: "Content" },
 ];
 
 const TABS: Record<TabId, { title: string; description: string }> = {
@@ -59,6 +61,7 @@ const TABS: Record<TabId, { title: string; description: string }> = {
   integrations: { title: "API & Integrations", description: "Google OAuth client, YouTube Data API key and provider status." },
   audit: { title: "Audit Log", description: "Immutable trail of every privileged action on this instance." },
   maintenance: { title: "Maintenance & Reset", description: "Self-heal stuck jobs, clear the media cache, or wipe data. The 'site glitched — fix it' buttons." },
+  homepage: { title: "Homepage Content", description: "Edit the marketing landing page hero copy and reviews — live, no redeploy." },
 };
 
 export function AdminApp() {
@@ -256,6 +259,7 @@ export function AdminApp() {
             {tab === "integrations" && <IntegrationsPanel />}
             {tab === "audit" && <AuditPanel />}
             {tab === "maintenance" && <MaintenancePanel />}
+            {tab === "homepage" && <HomepagePanel />}
           </div>
         </main>
       </div>

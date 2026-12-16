@@ -67,3 +67,6 @@ server.log
 # downloadable project zips
 /public/downloads/
 .gh-token
+
+# runtime PID file (dev server)
+.zscripts/dev.pid

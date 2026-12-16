@@ -46,6 +46,14 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en" suppressHydrationWarning>
+      <head>
+        {/* Warm up connections early so the first font/asset request doesn't
+            pay the DNS+TLS round-trip — noticeably faster first paint on
+            mobile. Google Fonts (self-hosted via next/font, but the CSS fetch
+            still hits gstatic) + the hero image host. */}
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
+        <link rel="dns-prefetch" href="https://fonts.gstatic.com" />
+      </head>
       <body
         className={`${geistSans.variable} ${geistMono.variable} antialiased bg-background text-foreground`}
       >

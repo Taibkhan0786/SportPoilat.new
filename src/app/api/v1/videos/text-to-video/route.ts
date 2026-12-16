@@ -153,14 +153,68 @@ Respond with JSON only:
     },
   });
 
-  // 3) voiceover (charge voiceover credits)
+  // 3) + 4) voiceover AND scene visuals IN PARALLEL.
+  // Both depend only on `scenes` (not on each other), so running them
+  // concurrently roughly HALVES the generate time (the old sequential flow
+  // waited for the full voiceover to finish before starting image gen).
   await chargeCredits(user.id, "voiceover", `Text-to-Video voiceover — ${topic}`);
+  await chargeCredits(user.id, "visual_per_scene", `Text-to-Video visuals — ${topic}`, script.id, scenes.length);
+  const visualPrompts = scenes.map((s) => ({
+    sceneNumber: s.sceneNumber,
+    visualPrompt: s.visualPrompt || s.narration.slice(0, 160),
+    narration: s.narration,
+    caption: s.caption,
+  }));
+
   let vo: { fullAudioUrl: string; duration: number; sceneAudio: { sceneNumber: number; url: string; duration: number }[] };
-  try {
-    vo = await generateVoiceoverForScenes({ narrations: scenes.map((s) => s.narration), voice: body.voice, speed: 1.0 });
-  } catch (e) {
-    throw new HttpError(502, `Voiceover generation failed: ${e instanceof Error ? e.message.slice(0, 140) : e}`);
+  let visuals: { sceneNumber: number; url: string; prompt: string; bytes: number }[] = [];
+  let visualsFailed = false;
+  let voiceoverFailed = false;
+
+  await Promise.all([
+    (async () => {
+      try {
+        vo = await generateVoiceoverForScenes({ narrations: scenes.map((s) => s.narration), voice: body.voice, speed: 1.0 });
+      } catch (e) {
+        voiceoverFailed = true;
+        console.error("[text-to-video] voiceover failed:", e instanceof Error ? e.message : e);
+        throw e;
+      }
+    })(),
+    (async () => {
+      try {
+        const res = await generateVisualsForScenes({ prompts: visualPrompts, style, concurrency: 4, topic });
+        visuals = res.visuals;
+        // persist each visual asset (fire-and-forget but awaited so failures surface)
+        for (const v of visuals) {
+          await db.mediaAsset.create({
+            data: {
+              userId: user.id,
+              scriptId: script.id,
+              type: "image",
+              sceneNumber: v.sceneNumber,
+              source: "generated",
+              provider: "zai-image",
+              assetUrl: v.url,
+              prompt: v.prompt,
+              metadata: JSON.stringify({ scriptTopic: topic }),
+            },
+          });
+        }
+      } catch (e) {
+        visualsFailed = true;
+        console.error("[text-to-video] visuals failed:", e instanceof Error ? e.message : e);
+      }
+    })(),
+  ]);
+
+  if (voiceoverFailed) throw new HttpError(502, "Voiceover generation failed — try again (the TTS provider may be busy)");
+  if (visuals.length === 0) {
+    throw new HttpError(502, "Scene image generation failed — try again (the image provider may be busy)");
   }
+
+  // persist the voiceover record (kept out of the parallel block so a DB write
+  // failure doesn't fail the generation that already succeeded)
   const voiceover = await db.voiceover.create({
     data: {
       scriptId: script.id,
@@ -174,40 +228,6 @@ Respond with JSON only:
       sceneAudio: JSON.stringify(vo.sceneAudio),
     },
   });
-
-  // 4) scene visuals (charge per-scene visual credits, one unit per scene)
-  await chargeCredits(user.id, "visual_per_scene", `Text-to-Video visuals — ${topic}`, script.id, scenes.length);
-  const visualPrompts = scenes.map((s) => ({
-    sceneNumber: s.sceneNumber,
-    visualPrompt: s.visualPrompt || s.narration.slice(0, 160),
-    narration: s.narration,
-    caption: s.caption,
-  }));
-  let visuals: { sceneNumber: number; url: string; prompt: string; bytes: number }[] = [];
-  try {
-    const res = await generateVisualsForScenes({ prompts: visualPrompts, style, concurrency: 4, topic });
-    visuals = res.visuals;
-    for (const v of visuals) {
-      await db.mediaAsset.create({
-        data: {
-          userId: user.id,
-          scriptId: script.id,
-          type: "image",
-          sceneNumber: v.sceneNumber,
-          source: "generated",
-          provider: "zai-image",
-          assetUrl: v.url,
-          prompt: v.prompt,
-          metadata: JSON.stringify({ scriptTopic: topic }),
-        },
-      });
-    }
-  } catch (e) {
-    console.error("[text-to-video] visuals failed:", e instanceof Error ? e.message : e);
-  }
-  if (visuals.length === 0) {
-    throw new HttpError(502, "Scene image generation failed — try again (the image provider may be busy)");
-  }
 
   // 5) assemble the Video + scenes
   const video = await db.video.create({

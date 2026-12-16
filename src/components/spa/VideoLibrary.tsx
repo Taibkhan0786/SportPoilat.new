@@ -39,8 +39,15 @@ export function VideoLibrary() {
 
   useEffect(() => {
     load();
-    const t = setInterval(load, 8000);
-    return () => clearInterval(t);
+    // Poll every 20s (was 8s — too aggressive, hit DB 7.5x/min per open tab).
+    // Pause when the tab is hidden; refresh immediately on return.
+    let t: ReturnType<typeof setInterval>;
+    const start = () => { t = setInterval(load, 20000); };
+    const stop = () => clearInterval(t);
+    const onVis = () => { if (document.hidden) stop(); else { load(); start(); } };
+    start();
+    document.addEventListener("visibilitychange", onVis);
+    return () => { stop(); document.removeEventListener("visibilitychange", onVis); };
   }, [load]);
 
   // notification deep link → scroll to + highlight the linked video card
