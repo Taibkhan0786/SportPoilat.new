@@ -74,11 +74,25 @@ export async function requireAdmin(req: NextRequest): Promise<AuthUser> {
   return user;
 }
 
-export function sessionCookieOptions(maxAge = SESSION_TTL_MS / 1000) {
+/**
+ * Cookie options for the session. `secure` is derived from the request's
+ * forwarded protocol: Render (and any TLS-terminating proxy) sends
+ * `x-forwarded-proto: https`, so we mark the cookie Secure there — required
+ * for browsers to persist it on an HTTPS origin. In the local sandbox
+ * (plain HTTP) it stays non-Secure so the cookie still writes.
+ *
+ * Fixing the "login stuck on Render" bug: previously `secure: false` was
+ * hardcoded, so on HTTPS the browser received a non-Secure Set-Cookie. Mobile
+ * Chrome + SameSite=Lax edge cases then dropped the cookie, /me returned null
+ * right after a 200 login, and the user bounced back to the login form (or the
+ * admin console hung on the loading spinner forever).
+ */
+export function sessionCookieOptions(req?: NextRequest, maxAge = SESSION_TTL_MS / 1000) {
+  const secure = req?.headers.get("x-forwarded-proto") === "https";
   return {
     httpOnly: true,
     sameSite: "lax" as const,
-    secure: false, // sandbox runs behind gateway TLS termination
+    secure,
     path: "/",
     maxAge,
   };

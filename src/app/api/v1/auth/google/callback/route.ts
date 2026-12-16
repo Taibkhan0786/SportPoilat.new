@@ -114,7 +114,7 @@ export const GET = handler(async (req: NextRequest) => {
   );
 
   const res = NextResponse.redirect(`${origin}/?auth=google&status=ok`);
-  res.cookies.set(SESSION_COOKIE, session.token, sessionCookieOptions());
+  res.cookies.set(SESSION_COOKIE, session.token, sessionCookieOptions(req));
   res.cookies.set(GOOGLE_STATE_COOKIE, "", { httpOnly: true, path: "/", maxAge: 0 });
   return res;
 });

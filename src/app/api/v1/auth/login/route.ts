@@ -25,6 +25,6 @@ export const POST = handler(async (req: NextRequest) => {
   await audit({ id: user.id, email: user.email, name: user.name, role: user.role }, "auth.login", "user", user.id);
 
   const res = ok({ id: user.id, email: user.email, name: user.name, role: user.role });
-  res.cookies.set(SESSION_COOKIE, session.token, sessionCookieOptions());
+  res.cookies.set(SESSION_COOKIE, session.token, sessionCookieOptions(req));
   return res;
 });
