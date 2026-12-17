@@ -105,7 +105,8 @@ export const POST = handler(async (req: NextRequest) => {
     };
     // Reset videos that depended on the now-deleted media back to DRAFT so the
     // studio regenerates voiceover + visuals before rendering again.
-    await db.video.updateMany({ where: { status: { not: "DRAFT" } }, data: { status: "DRAFT", progress: 0, statusMessage: "Media reset by admin", assetUrl: null, duration: 0 } });
+    // Video model has no assetUrl column — clear the three real media URL fields.
+    await db.video.updateMany({ where: { status: { not: "DRAFT" } }, data: { status: "DRAFT", progress: 0, statusMessage: "Media reset by admin", videoUrl: null, thumbnailUrl: null, audioUrl: null, duration: 0 } });
     await audit(admin, "admin.maintenance.reset_media", "appSetting", "media", { disk: disk.cleared, counts });
     return ok({
       action: "reset_media",

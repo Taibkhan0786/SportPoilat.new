@@ -57,6 +57,7 @@ model Session {
   createdAt DateTime @default(now())
 
   @@index([userId])
+  @@index([expiresAt]) // admin overview active-session count
 }
 
 model UserProfile {
@@ -518,6 +519,7 @@ model UsageLog {
   createdAt     DateTime @default(now())
 
   @@index([userId])
+  @@index([createdAt]) // admin overview month aggregate
 }
 
 model Notification {
@@ -546,6 +548,7 @@ model AuditLog {
   createdAt    DateTime @default(now())
 
   @@index([userId])
+  @@index([createdAt]) // admin overview recent-activity list
 }
 
 // ============================================================

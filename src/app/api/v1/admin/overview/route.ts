@@ -4,8 +4,18 @@ import { requireAdmin } from "@/lib/auth";
 import { handler, ok } from "@/lib/api";
 
 /** GET /api/v1/admin/overview — full platform KPIs for the /admin console. */
+
+// Short in-memory cache: the overview runs ~20 aggregate queries; on SQLite
+// they are serialized and the dashboard re-fetches on every visit/tab switch.
+// A 15s TTL keeps the console snappy while staying fresh enough for admin use.
+let overviewCache: { at: number; data: unknown } | null = null;
+const OVERVIEW_TTL_MS = 15_000;
+
 export const GET = handler(async (req: NextRequest) => {
   await requireAdmin(req);
+  if (overviewCache && Date.now() - overviewCache.at < OVERVIEW_TTL_MS) {
+    return ok(overviewCache.data);
+  }
   const now = new Date();
   const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
 
@@ -66,7 +76,7 @@ export const GET = handler(async (req: NextRequest) => {
 
   const mrr = activeSubsWithPlan.reduce((sum, s) => sum + s.plan.price, 0);
 
-  return ok({
+  const payload = {
     users: { total: totalUsers, active: activeUsers, newThisMonth: newUsersThisMonth },
     subscriptions: {
       byStatus: subsByStatus.map((s) => ({ status: s.status, count: s._count._all })),
@@ -95,5 +105,8 @@ export const GET = handler(async (req: NextRequest) => {
       resourceId: a.resourceId,
       createdAt: a.createdAt,
     })),
-  });
+  };
+
+  overviewCache = { at: Date.now(), data: payload };
+  return ok(payload);
 });

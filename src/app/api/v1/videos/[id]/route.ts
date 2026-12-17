@@ -25,7 +25,27 @@ async function loadOwned(userId: string, id: string) {
 export const GET = handler(async (req: NextRequest, ctx) => {
   const user = await requireUser(req);
   const { id } = await ctx.params;
-  const video = await loadOwned(user.id, id);
+  let video = await loadOwned(user.id, id);
+
+  // Auto-heal orphaned mid-pipeline videos: a RENDERING/PROCESSING/UPLOADING/
+  // QUALITY_CHECK video with ZERO renderJob rows can never finish (the job was
+  // wiped by admin "reset_media" or lost in a crash) — the Studio would poll it
+  // forever. Reset it to DRAFT so the pipeline can restart cleanly.
+  const STUCK_STATUSES = ["RENDERING", "PROCESSING", "UPLOADING", "QUALITY_CHECK"] as const;
+  if (STUCK_STATUSES.includes(video.status as (typeof STUCK_STATUSES)[number]) && video.renderJobs.length === 0) {
+    video = await db.video.update({
+      where: { id: video.id },
+      data: { status: "DRAFT", progress: 0, statusMessage: "Pipeline auto-reset — stale render state cleaned, restart from Studio" },
+      include: {
+        scenes: { orderBy: { sceneNumber: "asc" } },
+        channel: { select: { id: true, channelTitle: true } },
+        renderJobs: { orderBy: { createdAt: "desc" }, take: 1 },
+        publishingJobs: { orderBy: { createdAt: "desc" }, take: 3 },
+        script: { select: { topic: true, language: true, hook: true } },
+      },
+    });
+  }
+
   return ok({ video });
 });
 

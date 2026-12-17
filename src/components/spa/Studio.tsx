@@ -222,7 +222,9 @@ export function Studio() {
       try {
         const cur = await api.get<{ video: VideoT }>(`/api/v1/videos/${id}`);
         setVideo(cur.video);
-        if (!["RENDERING", "DRAFT", "QUALITY_CHECK"].includes(cur.video.status)) {
+        // DRAFT exits the poll too: a DRAFT video has no live render job (it was
+        // healed/reset) — keep the UI unblocked so the user can re-render.
+        if (!["RENDERING", "QUALITY_CHECK"].includes(cur.video.status)) {
           if (pollRef.current) clearInterval(pollRef.current);
           pollRef.current = null;
           setBusy(null);
@@ -320,7 +322,10 @@ export function Studio() {
             const r = await api.get<{ video: VideoT }>(`/api/v1/videos/${sess.videoId}`);
             const v = r.video;
             setVideo(v);
-            if (["RENDERING", "DRAFT", "QUALITY_CHECK"].includes(v.status)) {
+            // RENDERING / QUALITY_CHECK → resume the render poll. DRAFT falls
+            // through to script resume: a DRAFT video has no live render job,
+            // so polling it would spin forever (e.g. after admin media reset).
+            if (["RENDERING", "QUALITY_CHECK"].includes(v.status)) {
               setStep(5);
               setBusy("render");
               setResumedFrom(v.title || "your video");
@@ -436,7 +441,8 @@ export function Studio() {
   // is running, restart it so progress keeps updating live.
   useEffect(() => {
     const onFocus = () => {
-      if (video && ["RENDERING", "DRAFT", "QUALITY_CHECK"].includes(video.status) && !pollRef.current) {
+      // DRAFT is not a rendering state — no live job exists; don't restart the poll.
+      if (video && ["RENDERING", "QUALITY_CHECK"].includes(video.status) && !pollRef.current) {
         startVideoPoll(video.id);
       }
     };
