@@ -405,7 +405,17 @@ function WorkflowEditor({
       type: meta.type,
       config: { ...(meta.defaultConfig ?? {}) },
     };
-    setGraph((g) => ({ ...g, nodes: [...g.nodes, node] }));
+    setGraph((g) => {
+      // Auto-chain: wire the newest node after the last chain end (the most
+      // recent node without an outgoing edge). Clicking palette items in order
+      // therefore builds a correctly-connected pipeline — no manual wiring
+      // needed, and the engine runs them in the intended sequence.
+      const chainEnd = [...g.nodes]
+        .reverse()
+        .find((n) => !g.edges.some((e) => e.from === n.id));
+      const edges = chainEnd ? [...g.edges, { from: chainEnd.id, to: node.id }] : g.edges;
+      return { ...g, nodes: [...g.nodes, node], edges };
+    });
     setSelectedNodeId(node.id);
     toast.success(`Added "${meta.label}" node`);
   }

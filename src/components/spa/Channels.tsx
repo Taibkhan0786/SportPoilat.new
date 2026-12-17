@@ -14,7 +14,7 @@ import { toast } from "sonner";
 import {
   Youtube, Loader2, Plus, Trash2, Users, Eye, Film, ThumbsUp, MessageSquare,
   ArrowLeft, RefreshCw, ExternalLink, Settings2, Radio, TrendingUp, Info, KeyRound, FlaskConical,
-  Instagram, CalendarDays, Copy, Check, Sparkles,
+  Instagram, CalendarDays, Copy, Check, Sparkles, Mail,
 } from "lucide-react";
 import {
   ResponsiveContainer, LineChart, Line, XAxis, YAxis, Tooltip, CartesianGrid, Legend,
@@ -69,6 +69,8 @@ const MODE_BADGE: Record<string, { label: string; cls: string }> = {
   oauth: { label: "OAUTH 2.0", cls: "bg-emerald-500/15 text-emerald-600 border-emerald-500/30" },
   apikey: { label: "API KEY", cls: "bg-violet-500/15 text-violet-600 border-violet-500/30" },
   sandbox: { label: "SANDBOX", cls: "bg-amber-500/15 text-amber-600 border-amber-500/30" },
+  email: { label: "EMAIL LINK", cls: "bg-sky-500/15 text-sky-600 border-sky-500/30" },
+  handle: { label: "HANDLE", cls: "bg-slate-500/15 text-slate-600 border-slate-500/30" },
 };
 
 // ================= main view =================
@@ -219,6 +221,7 @@ export function Channels() {
         config={config}
         reloadConfig={() => api.get<YtConfig>("/api/v1/youtube/config").then(setConfig).catch(() => {})}
         isAdmin={user?.role === "ADMIN"}
+        userEmail={user?.email ?? ""}
         onConnected={load}
       />
 
@@ -501,20 +504,21 @@ function InstagramSection() {
 // ================= connect dialog =================
 
 function ConnectDialog({
-  open, onOpenChange, config, reloadConfig, isAdmin, onConnected,
+  open, onOpenChange, config, reloadConfig, isAdmin, userEmail, onConnected,
 }: {
   open: boolean;
   onOpenChange: (v: boolean) => void;
   config: YtConfig | null;
   reloadConfig: () => void;
   isAdmin: boolean;
+  userEmail: string;
   onConnected: () => void;
 }) {
-  // Default to the easiest working option: Sandbox needs zero setup (works
-  // instantly), OAuth needs admin Google-Cloud config. If OAuth is already
-  // configured, lead with it (the user clearly set it up on purpose).
-  const [tab, setTab] = useState<"oauth" | "apikey" | "sandbox">(
-    config?.oauth.configured ? "oauth" : "sandbox"
+  // Default to the easiest working option: Email-link + Sandbox need zero setup
+  // (work instantly), OAuth needs admin Google-Cloud config AND the account to
+  // be a whitelisted test user while the OAuth app is in "Testing" mode.
+  const [tab, setTab] = useState<"oauth" | "apikey" | "sandbox" | "email">(
+    config?.oauth.configured ? "oauth" : "email"
   );
   const [title, setTitle] = useState("");
   const [handle, setHandle] = useState("");
@@ -538,6 +542,23 @@ function ConnectDialog({
     try {
       await api.post("/api/v1/channels", { channelTitle: title.trim() });
       toast.success("Sandbox channel connected");
+      reset();
+      onOpenChange(false);
+      onConnected();
+    } catch (e) {
+      toastError(e);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function connectEmail() {
+    setBusy(true);
+    try {
+      const d = await api.post<{ message: string; linked: boolean }>("/api/v1/channels/link-email", {
+        handle: handle.trim() || undefined,
+      });
+      toast.success(d.message || "Channel linked via your login email");
       reset();
       onOpenChange(false);
       onConnected();
@@ -584,6 +605,7 @@ function ConnectDialog({
   }
 
   const tabs: { id: typeof tab; label: string; icon: typeof Youtube; ready: boolean }[] = [
+    { id: "email", label: "Email link", icon: Mail, ready: true },
     { id: "oauth", label: "OAuth 2.0", icon: Youtube, ready: oauthReady },
     { id: "apikey", label: "API key", icon: KeyRound, ready: apiKeyReady },
     { id: "sandbox", label: "Sandbox", icon: FlaskConical, ready: true },
@@ -595,8 +617,8 @@ function ConnectDialog({
         <DialogHeader>
           <DialogTitle>Connect a YouTube channel</DialogTitle>
           <DialogDescription>
-            <b>Sandbox</b> connects in one click (no setup — test the whole pipeline).
-            <b>OAuth</b> or <b>API key</b> add real-time stats + uploads, but need a one-time admin setup in Google Cloud Console.
+            <b>Email link</b> connects instantly using your login email (no Google verification needed).
+            <b>OAuth</b>/<b>API key</b> add real-time stats + uploads but need admin setup in Google Cloud Console.
           </DialogDescription>
         </DialogHeader>
 
@@ -719,6 +741,32 @@ function ConnectDialog({
                 )}
               </div>
             )}
+          </div>
+        )}
+
+        {tab === "email" && (
+          <div className="space-y-3">
+            <div className="space-y-1">
+              <Label htmlFor="ehandle">YouTube @handle (optional)</Label>
+              <Input
+                id="ehandle"
+                value={handle}
+                onChange={(e) => setHandle(e.target.value)}
+                placeholder={`@${(userEmail.split("@")[0] || "yourchannel").replace(/[^a-zA-Z0-9._-]/g, "")}`}
+              />
+            </div>
+            <div className="flex gap-2 rounded-lg bg-card/60 p-3 text-xs text-muted-foreground">
+              <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+              <span>
+                Links your YouTube channel using your login email <b className="text-foreground">{userEmail || "…"}</b> — no
+                Google verification screen, so it works even while the OAuth app is in testing mode. Leave the handle blank to
+                use your email name. Publishing runs in sandbox mode; upgrade to OAuth later for real uploads.
+              </span>
+            </div>
+            <Button onClick={connectEmail} disabled={busy} className="w-full">
+              {busy ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Mail className="mr-2 h-4 w-4" />}
+              Link channel via login email
+            </Button>
           </div>
         )}
 

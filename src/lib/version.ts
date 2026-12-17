@@ -4,5 +4,5 @@
  * GET /api/v1/health). If a local install shows an older version than the
  * sandbox/GitHub HEAD, its files are stale — re-extract the latest zip.
  */
-export const APP_VERSION = "1.5.7";
+export const APP_VERSION = "1.5.8";
 export const APP_BUILD = "2026-12-17";

@@ -59,6 +59,8 @@ export type WorkflowContext = {
   videoUrl?: string;
   /** publishing job ids created by publish_* nodes */
   publishingJobIds?: string[];
+  /** ISO time of a queued (scheduled) publish, if a publish node deferred it */
+  scheduledPublishAt?: string;
   /** any free-form data the trigger passed in (e.g. idea_generated trigger) */
   triggerData?: Record<string, unknown>;
 };
@@ -229,6 +231,35 @@ async function handleAiDecide(
   return { selectedIdea };
 }
 
+/** Parse a custom-script text block into scenes: blank lines separate scenes;
+ *  a single paragraph becomes one scene. No LLM needed — the user's text is
+ *  used as-is (narration), with lightweight caption/visual prompts derived. */
+function scriptSpecFromCustomText(raw: string): ScriptSpec & { estimatedDuration: number } {
+  const blocks = raw
+    .split(/\n\s*\n/) // blank line = scene boundary
+    .map((b) => b.trim())
+    .filter(Boolean);
+  const lines = blocks.length > 1 ? blocks : raw.split(/\n+/).map((l) => l.trim()).filter(Boolean);
+  const scenes: SceneSpec[] = lines.map((narration, i) => ({
+    sceneNumber: i + 1,
+    narration,
+    visualPrompt: narration.slice(0, 160),
+    caption: narration.length > 70 ? narration.slice(0, 70).trimEnd() + "…" : narration,
+  }));
+  const hook = lines[0]?.split(/[.!?]/)[0]?.slice(0, 100) || "Custom script";
+  const cta = lines.length > 1 ? lines[lines.length - 1].slice(0, 120) : "";
+  // rough spoken-word pacing: ~2.5 words/sec → estimated duration (seconds)
+  const words = lines.reduce((n, l) => n + l.split(/\s+/).length, 0);
+  const estimatedDuration = Math.max(15, Math.round(words / 2.5));
+  return {
+    hook,
+    scenes,
+    cta,
+    warnings: ["Custom script used as-is — review captions and visual prompts before rendering."],
+    estimatedDuration,
+  } as ScriptSpec;
+}
+
 async function handleGenerateScript(
   userId: string,
   node: WorkflowNode,
@@ -236,10 +267,41 @@ async function handleGenerateScript(
   defaults: Awaited<ReturnType<typeof loadProfileDefaults>>
 ): Promise<Partial<WorkflowContext>> {
   const cfg = node.config ?? {};
+  const source = String(cfg.source || "generate");
+  const customRaw = String(cfg.customScript || "").trim();
+
+  // ── Custom mode: the user's own script, used verbatim (no topic needed) ──
+  if (source === "custom" && customRaw) {
+    const spec = scriptSpecFromCustomText(customRaw);
+    const duration = Math.max(15, Math.min(600, Number(cfg.duration ?? spec.estimatedDuration ?? 45)));
+    const language = String(cfg.language || defaults.language);
+    const topic = cfg.topic ? String(cfg.topic) : spec.hook || "Custom script";
+
+    const script = await db.script.create({
+      data: {
+        userId,
+        topic,
+        language,
+        tone: "custom",
+        duration,
+        hook: spec.hook,
+        scenes: JSON.stringify(spec.scenes),
+        cta: spec.cta,
+        status: "APPROVED",
+        model: "workflow-custom",
+        warnings: JSON.stringify(spec.warnings ?? []),
+      },
+    });
+    ctx.script = spec;
+    ctx.scriptId = script.id;
+    return { script: spec, scriptId: script.id };
+  }
+
+  // ── AI mode (default) ──
   const topic = cfg.topic
     ? String(cfg.topic)
     : ctx.selectedIdea?.topic || ctx.ideas?.[0]?.topic;
-  if (!topic) throw new Error("No topic available — generate ideas first or set a topic in the node config.");
+  if (!topic) throw new Error("No topic available — generate ideas first, set a topic in the node config, or switch source to Custom and paste your script.");
 
   const tone = String(cfg.tone || defaults.tone);
   const duration = Math.max(15, Math.min(600, Number(cfg.duration ?? 45)));
@@ -429,9 +491,28 @@ async function handleRenderVideo(
   return { videoId: video.id, videoUrl: finalVideo?.videoUrl ?? undefined };
 }
 
+/** Resolve a publish-time config value: "HH:MM" → next occurrence (today, or
+ *  tomorrow if already past); anything else parsed as a date; null if absent. */
+function resolveScheduledAt(input: string | undefined): Date | null {
+  const raw = (input ?? "").trim();
+  if (!raw) return null;
+  const hhmm = raw.match(/^(\d{1,2}):(\d{2})$/);
+  if (hhmm) {
+    const h = Math.max(0, Math.min(23, parseInt(hhmm[1], 10)));
+    const m = Math.max(0, Math.min(59, parseInt(hhmm[2], 10)));
+    const at = new Date();
+    at.setHours(h, m, 0, 0);
+    if (at.getTime() <= Date.now()) at.setDate(at.getDate() + 1); // next occurrence
+    return at;
+  }
+  const parsed = new Date(raw);
+  return isNaN(parsed.getTime()) ? null : parsed;
+}
+
 async function handlePublish(
   userId: string,
   platform: "youtube" | "instagram",
+  node: WorkflowNode,
   ctx: WorkflowContext,
   defaults: Awaited<ReturnType<typeof loadProfileDefaults>>
 ): Promise<Partial<WorkflowContext>> {
@@ -440,12 +521,23 @@ async function handlePublish(
   if (!video) throw new Error("Video not found");
   if (!video.videoUrl) throw new Error("Video has no rendered file yet");
 
-  // Make sure the video is APPROVED so the publishing pipeline accepts it.
+  const cfg = node.config ?? {};
+  const scheduledMode = String(cfg.publishMode || "immediate") === "scheduled";
+  const scheduledAt = scheduledMode ? resolveScheduledAt(String(cfg.scheduledTime ?? "")) : null;
+  // "due" = more than a minute in the future → queue for the worker instead of
+  // publishing inline (matches the Studio schedule behavior).
+  const due = scheduledAt && scheduledAt.getTime() > Date.now() + 60_000;
+
+  // Make sure the video is in a publishable state (SCHEDULED when queued for later).
+  const targetStatus = due ? "SCHEDULED" : "APPROVED";
   if (video.status !== "APPROVED" && video.status !== "SCHEDULED" && video.status !== "PUBLISHED") {
-    await db.video.update({ where: { id: video.id }, data: { status: "APPROVED" } });
+    await db.video.update({
+      where: { id: video.id },
+      data: { status: targetStatus, ...(due ? { scheduledAt } : {}) },
+    });
   }
 
-  await chargeCredits(userId, "publish", `Workflow: publish ${platform} — ${video.title}`);
+  await chargeCredits(userId, "publish", `Workflow: publish ${platform}${due ? " (scheduled)" : ""} — ${video.title}`);
 
   // De-dup: reuse any prior DONE publishing job for this video + platform.
   const prior = await db.publishingJob.findFirst({
@@ -460,15 +552,19 @@ async function handlePublish(
           channelId: defaults.channelId,
           platform,
           uploadStatus: "PENDING",
-          idempotencyKey: `${video.id}:${platform}`,
+          scheduledAt: due ? scheduledAt : null,
+          idempotencyKey: `${video.id}:${platform}${due ? `:${scheduledAt?.toISOString()}` : ""}`,
         },
       })
     ).id;
 
-  await processPublishingJob(jobId);
+  // Immediate → run inline so the publish finishes within this request.
+  // Scheduled → the worker picks it up when the time arrives (processPublishingJob
+  // skips not-yet-due jobs, and the worker queue only claims due ones).
+  if (!due) await processPublishingJob(jobId);
 
   ctx.publishingJobIds = [...(ctx.publishingJobIds ?? []), jobId];
-  return { publishingJobIds: ctx.publishingJobIds };
+  return { publishingJobIds: ctx.publishingJobIds, ...(due ? { scheduledPublishAt: scheduledAt!.toISOString() } : {}) };
 }
 
 // ── Main entry point ─────────────────────────────────────────────────────
@@ -593,10 +689,10 @@ export async function executeWorkflow(
           patch = await handleRenderVideo(userId, node, ctx, defaults);
           break;
         case "action.publish_youtube":
-          patch = await handlePublish(userId, "youtube", ctx, defaults);
+          patch = await handlePublish(userId, "youtube", node, ctx, defaults);
           break;
         case "action.publish_instagram":
-          patch = await handlePublish(userId, "instagram", ctx, defaults);
+          patch = await handlePublish(userId, "instagram", node, ctx, defaults);
           break;
         default:
           throw new Error(`Unknown node type: ${node.type}`);
@@ -695,6 +791,7 @@ function summarize(patch: Partial<WorkflowContext>): unknown {
   if (patch.videoId) out.videoId = patch.videoId;
   if (patch.videoUrl) out.videoUrl = patch.videoUrl;
   if (patch.publishingJobIds) out.publishingJobIds = patch.publishingJobIds;
+  if (patch.scheduledPublishAt) out.scheduledPublishAt = patch.scheduledPublishAt;
   return out;
 }
 
